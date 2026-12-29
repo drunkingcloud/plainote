@@ -306,6 +306,7 @@ h4{margin:4px 10px 4px;font-size:12px;color:var(--muted);font-weight:600;letter-
 
     <div class="tabs">
       <button class="on" data-tab="webdav">WebDAV 同步</button>
+      <button data-tab="e2ee">端到端加密</button>
       <button data-tab="manual">手动导入导出 (zip)</button>
     </div>
 
@@ -358,6 +359,12 @@ h4{margin:4px 10px 4px;font-size:12px;color:var(--muted);font-weight:600;letter-
       </div>
 
       <div id="syncOut"></div>
+    </div>
+
+    <div class="tabPane" id="pane-e2ee">
+      <p>本地文件夹依然保持明文 <code>.md</code>，上传到 WebDAV 前使用 <b>AES-256-GCM</b> 加密为 <code>.enc</code> 密文（含清单），云服务商无法读取任何笔记内容。主密码仅存本机私有目录，绝不上传。</p>
+      <div id="e2eeBody"><div class="syncBox">正在检查远端加密状态…</div></div>
+      <div id="e2eeOut"></div>
     </div>
 
     <div class="tabPane" id="pane-manual">
@@ -525,12 +532,13 @@ function fmtTime(ts){
 function updateSyncIndicator(st){
   const dot=$('#syncDot'), lbl=$('#syncBtnLabel');
   dot.className='syncDot';
-  if(!st.vault.syncEnabled){ lbl.textContent='同步'; return; }
+  const lock=st.vault.e2eeEnabled?'🔒 ':'';
+  if(!st.vault.syncEnabled){ lbl.textContent=lock+'同步'; return; }
   const ss=st.syncStatus||{state:'idle'};
-  if(ss.state==='syncing'){ dot.classList.add('syncing'); lbl.textContent='同步中…'; }
-  else if(ss.state==='error'){ dot.classList.add('error'); lbl.textContent='同步异常'; }
-  else if(ss.state==='ok' && ss.lastSyncAt){ dot.classList.add('ok'); lbl.textContent='已同步 '+fmtTime(ss.lastSyncAt); }
-  else{ dot.classList.add('ok'); lbl.textContent='同步'; }
+  if(ss.state==='syncing'){ dot.classList.add('syncing'); lbl.textContent=lock+'同步中…'; }
+  else if(ss.state==='error'){ dot.classList.add('error'); lbl.textContent=lock+'同步异常'; }
+  else if(ss.state==='ok' && ss.lastSyncAt){ dot.classList.add('ok'); lbl.textContent=lock+'已同步 '+fmtTime(ss.lastSyncAt); }
+  else{ dot.classList.add('ok'); lbl.textContent=lock+'同步'; }
 }
 
 async function load(keepScroll){
@@ -892,11 +900,122 @@ async function deleteVault(path, btn){
   armedDeletePath=null; toast('已永久删除库文件夹'); openVaultModal(); load();
 }
 
-/* Sync Modal (WebDAV + Manual) */
+/* Sync Modal (WebDAV + E2EE + Manual) */
 document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{
   document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('on',x===b));
   document.querySelectorAll('.tabPane').forEach(p=>p.classList.toggle('on',p.id==='pane-'+b.dataset.tab));
+  if(b.dataset.tab==='e2ee') loadE2EEStatus();
 });
+
+async function loadE2EEStatus(){
+  const body=$('#e2eeBody'), out=$('#e2eeOut');
+  out.innerHTML='';
+  body.innerHTML='<div class="syncBox">正在检查远端加密状态…</div>';
+  const r=await (await fetch(apiUrl('/api/e2ee/status'))).json();
+  if(r.state==='unconfigured'){
+    body.innerHTML='<div class="syncBox">🔓 <b>尚未配置 WebDAV</b><div style="color:var(--muted)">'+esc(r.message||'请先在「WebDAV 同步」页配置服务器。')+'</div></div>';
+    return;
+  }
+  if(r.state==='error'){
+    body.innerHTML='<div class="syncBox warn">⚠️ 检查远端加密状态失败：'+esc(r.error||'未知错误')+'<div class="btnRow"><button class="pill" onclick="loadE2EEStatus()">重试</button></div></div>';
+    return;
+  }
+  if(r.state==='disabled'){
+    body.innerHTML='<div class="syncBox">'
+      +'<div>🔓 <b>未启用端到端加密</b>（当前远端为明文存储）</div>'
+      +'<div style="font-size:12.5px;color:var(--muted)">启用后会生成独立的 256-bit 随机主密钥，用你的主密码保护并上传密文，同时清理远端旧明文。<b>请务必牢记主密码，忘记无法找回云端密文。</b></div>'
+      +'<div class="vFormRow">'
+      +'<div class="field"><label>设置主密码（至少 4 位）</label><input class="vInput" id="e2eeNewPwd" type="password" placeholder="输入同步加密主密码"></div>'
+      +'<div class="field"><label>确认主密码</label><input class="vInput" id="e2eeNewPwd2" type="password" placeholder="再次输入主密码"></div>'
+      +'</div>'
+      +'<div class="btnRow"><button class="pill primary" onclick="enableE2EE()">🔐 启用端到端加密并加密上传</button></div>'
+      +'</div>';
+    return;
+  }
+  if(r.state==='locked'){
+    body.innerHTML='<div class="syncBox warn">'
+      +'<div>🔒 <b>远端已启用端到端加密 · 待本机解锁</b></div>'
+      +'<div style="font-size:12.5px">远端主密钥指纹：<code>#'+esc(r.keyId)+'</code>（'+esc(r.kdf)+' · '+r.iterations+' 次迭代）。在解锁前已自动阻止同步，防止明文混入。</div>'
+      +'<div class="vFormRow">'
+      +'<input class="vInput" id="e2eeUnlockPwd" type="password" placeholder="输入此库的主密码">'
+      +'<button class="pill primary" onclick="unlockE2EE()">解锁并同步</button>'
+      +'</div></div>';
+    return;
+  }
+  // unlocked
+  body.innerHTML='<div class="syncBox">'
+    +'<div>🔐 <b>端到端加密已启用 · 已解锁</b></div>'
+    +'<div style="font-size:12.5px;color:var(--muted)">主密钥指纹：<code>#'+esc(r.keyId)+'</code> · 算法：<code>AES-256-GCM</code> + <code>'+esc(r.kdf)+' ('+r.iterations+' 次)</code> · 密码仅存于本机</div>'
+    +'</div>'
+    +'<div class="syncBox">'
+    +'<div style="font-weight:650">修改主密码（无需重传历史笔记）</div>'
+    +'<div style="font-size:12.5px;color:var(--muted)">采用主密码与主密钥分离设计：改密仅重新包裹远端 <code>e2ee.json</code>，秒级完成。</div>'
+    +'<div class="vFormRow">'
+    +'<input class="vInput" id="e2eeOldPwd" type="password" placeholder="当前主密码">'
+    +'<input class="vInput" id="e2eeChgPwd" type="password" placeholder="新主密码（至少 4 位）">'
+    +'<input class="vInput" id="e2eeChgPwd2" type="password" placeholder="确认新主密码">'
+    +'</div>'
+    +'<div class="btnRow"><button class="pill primary" onclick="changeE2EEPwd()">修改主密码</button></div>'
+    +'</div>'
+    +'<div class="syncBox">'
+    +'<div style="font-weight:650;color:var(--danger)">停用端到端加密</div>'
+    +'<div style="font-size:12.5px;color:var(--muted)">停用后将先拉取合并最新密文，再以明文 Markdown 重新上传并删除远端密文。</div>'
+    +'<div class="vFormRow">'
+    +'<input class="vInput" id="e2eeDisPwd" type="password" placeholder="输入当前主密码以确认停用">'
+    +'<button class="pill danger" onclick="disableE2EE()">确认停用加密</button>'
+    +'</div></div>';
+}
+
+async function enableE2EE(){
+  const p1=$('#e2eeNewPwd').value, p2=$('#e2eeNewPwd2').value;
+  if(p1.length<4){ toast('主密码至少需要 4 位'); return; }
+  if(p1!==p2){ toast('两次输入的主密码不一致'); return; }
+  $('#e2eeOut').innerHTML='<div class="syncBox">正在派生密钥并加密上传所有笔记，请稍候…</div>';
+  const r=await (await fetch(apiUrl('/api/e2ee/enable'),{method:'POST',body:JSON.stringify({password:p1})})).json();
+  if(r.error){ $('#e2eeOut').innerHTML='<div class="syncBox warn">'+esc(r.error)+'</div>'; return; }
+  toast('端到端加密已启用');
+  await loadE2EEStatus();
+  $('#e2eeOut').innerHTML='<div class="syncBox">✅ '+esc(r.message)+'</div>';
+  load('stay');
+}
+
+async function unlockE2EE(){
+  const p=$('#e2eeUnlockPwd').value;
+  if(!p){ toast('请输入主密码'); return; }
+  $('#e2eeOut').innerHTML='<div class="syncBox">正在验证主密码并解锁…</div>';
+  const r=await (await fetch(apiUrl('/api/e2ee/unlock'),{method:'POST',body:JSON.stringify({password:p})})).json();
+  if(r.error){ $('#e2eeOut').innerHTML='<div class="syncBox warn">'+esc(r.error)+'</div>'; return; }
+  toast('解锁成功，开始同步…');
+  await loadE2EEStatus();
+  const sr=await (await fetch(apiUrl('/api/sync/run'),{method:'POST',body:JSON.stringify({mode:'merge'})})).json();
+  if(sr.error){ $('#e2eeOut').innerHTML='<div class="syncBox warn">已解锁，但同步失败：'+esc(sr.error)+'</div>'; }
+  else{ $('#e2eeOut').innerHTML='<div class="syncBox">✅ '+esc(r.message)+'<br>'+esc(sr.summary)+'</div>'; }
+  load('stay');
+}
+
+async function changeE2EEPwd(){
+  const oldP=$('#e2eeOldPwd').value, p1=$('#e2eeChgPwd').value, p2=$('#e2eeChgPwd2').value;
+  if(!oldP || p1.length<4){ toast('请填写旧密码与至少 4 位新密码'); return; }
+  if(p1!==p2){ toast('两次输入的新密码不一致'); return; }
+  $('#e2eeOut').innerHTML='<div class="syncBox">正在重新包裹主密钥…</div>';
+  const r=await (await fetch(apiUrl('/api/e2ee/change-password'),{method:'POST',body:JSON.stringify({oldPassword:oldP,newPassword:p1})})).json();
+  if(r.error){ $('#e2eeOut').innerHTML='<div class="syncBox warn">'+esc(r.error)+'</div>'; return; }
+  toast('主密码已更新');
+  await loadE2EEStatus();
+  $('#e2eeOut').innerHTML='<div class="syncBox">✅ '+esc(r.message)+'</div>';
+}
+
+async function disableE2EE(){
+  const p=$('#e2eeDisPwd').value;
+  if(!p){ toast('请输入当前主密码以确认'); return; }
+  $('#e2eeOut').innerHTML='<div class="syncBox">正在合并最新数据并恢复远端明文…</div>';
+  const r=await (await fetch(apiUrl('/api/e2ee/disable'),{method:'POST',body:JSON.stringify({password:p})})).json();
+  if(r.error){ $('#e2eeOut').innerHTML='<div class="syncBox warn">'+esc(r.error)+'</div>'; return; }
+  toast('已停用端到端加密');
+  await loadE2EEStatus();
+  $('#e2eeOut').innerHTML='<div class="syncBox">✅ '+esc(r.message)+'</div>';
+  load('stay');
+}
 
 async function openSyncModal(){
   const r=await (await fetch(apiUrl('/api/sync/config'))).json();

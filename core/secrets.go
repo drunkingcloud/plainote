@@ -17,6 +17,7 @@ type SecretStore struct {
 
 type VaultSecret struct {
 	WebDAVPassword string `json:"webdavPassword,omitempty"`
+	E2EEPassword   string `json:"e2eePassword,omitempty"`
 }
 
 func NewSecretStore(appDataDir string) *SecretStore {
@@ -69,4 +70,19 @@ func (s *SecretStore) HasWebDAVPassword(vaultID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.data[vaultID].WebDAVPassword != ""
+}
+
+func (s *SecretStore) SetE2EEPassword(vaultID, password string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sec := s.data[vaultID]
+	sec.E2EEPassword = password
+	s.data[vaultID] = sec
+	return s.saveLocked()
+}
+
+func (s *SecretStore) HasE2EEPassword(vaultID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.data[vaultID].E2EEPassword != ""
 }

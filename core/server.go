@@ -58,6 +58,7 @@ type Server struct {
 
 	syncMu    sync.Mutex
 	syncCtrls map[string]*vaultSyncCtrl // vaultKey -> controller
+	dekCache  map[string]cachedDEK      // vaultKey -> unlocked DEK
 }
 
 func NewServer(mgr *VaultManager, opts ServerOptions) *Server {
@@ -68,6 +69,7 @@ func NewServer(mgr *VaultManager, opts ServerOptions) *Server {
 		subs:      map[chan sseEvent]struct{}{},
 		stop:      make(chan struct{}),
 		syncCtrls: map[string]*vaultSyncCtrl{},
+		dekCache:  map[string]cachedDEK{},
 	}
 	go s.watchLoop()
 	return s
@@ -254,7 +256,12 @@ func (s *Server) runSyncForVault(ctx context.Context, v *Vault, opts SyncOptions
 		s.syncMu.Unlock()
 	}()
 
-	tr, err := s.buildTransport(v, "", "", "", "")
+	rawTr, err := s.buildTransport(v, "", "", "", "")
+	if err != nil {
+		s.setSyncStatus(v, SyncStatus{State: "error", LastError: err.Error()})
+		return nil, err
+	}
+	tr, _, err := s.resolveEffectiveTransport(ctx, v, rawTr)
 	if err != nil {
 		s.setSyncStatus(v, SyncStatus{State: "error", LastError: err.Error()})
 		return nil, err
@@ -312,6 +319,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/sync/test", s.syncTest)
 	mux.HandleFunc("/api/sync/preview", s.syncPreview)
 	mux.HandleFunc("/api/sync/run", s.syncRun)
+	mux.HandleFunc("/api/e2ee/status", s.e2eeStatus)
+	mux.HandleFunc("/api/e2ee/enable", s.e2eeEnable)
+	mux.HandleFunc("/api/e2ee/unlock", s.e2eeUnlock)
+	mux.HandleFunc("/api/e2ee/change-password", s.e2eeChangePassword)
+	mux.HandleFunc("/api/e2ee/disable", s.e2eeDisable)
 	mux.HandleFunc("/api/export", s.exportZip)
 	mux.HandleFunc("/api/import", s.importZip)
 	mux.HandleFunc("/api/simulate", s.simulate)
@@ -531,6 +543,7 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 			"readOnly":      v.ReadOnly,
 			"duplicateCopy": dupCopy,
 			"syncEnabled":   cfg.SyncProvider == "webdav" && cfg.WebDAVURL != "",
+			"e2eeEnabled":   cfg.E2EEEnabled,
 		},
 		"vaultFallback": fallback,
 		"vaults":        vaultList,
@@ -762,13 +775,18 @@ func (s *Server) syncPreview(w http.ResponseWriter, r *http.Request) {
 		RemotePath string `json:"remotePath"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
-	tr, err := s.buildTransport(v, body.WebDAVURL, body.RemotePath, body.WebDAVUser, body.WebDAVPass)
+	rawTr, err := s.buildTransport(v, body.WebDAVURL, body.RemotePath, body.WebDAVUser, body.WebDAVPass)
 	if err != nil {
 		jsonOut(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
+	tr, _, err := s.resolveEffectiveTransport(ctx, v, rawTr)
+	if err != nil {
+		jsonOut(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
 	preview, err := NewSyncEngine(v, tr).Preview(ctx)
 	if err != nil {
 		jsonOut(w, 400, map[string]string{"error": err.Error()})

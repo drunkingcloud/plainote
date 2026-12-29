@@ -48,6 +48,7 @@ type VaultConfig struct {
 	RemotePath   string `json:"remotePath,omitempty"` // e.g. /Plainote/我的想法
 	AutoSync     bool   `json:"autoSync,omitempty"`
 	SyncDelaySec int    `json:"syncDelaySec,omitempty"`  // 2..120, default 15
+	E2EEEnabled  bool   `json:"e2eeEnabled,omitempty"`   // true when end-to-end encryption is active for this vault
 	TrashDays    int    `json:"trashDays,omitempty"`     // default 30
 	TombstoneDay int    `json:"tombstoneDays,omitempty"` // default 90
 }
