@@ -96,6 +96,9 @@ func main() {
 
 	exe, _ := os.Executable()
 	defaultParent := filepath.Dir(exe)
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		defaultParent = filepath.Join(home, "Documents", "Plainote")
+	}
 	defaultVault := *vaultFlag
 	if defaultVault == "" {
 		defaultVault = filepath.Join(defaultParent, "我的想法")

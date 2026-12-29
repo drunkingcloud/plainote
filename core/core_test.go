@@ -229,3 +229,29 @@ func TestMultiVaultConcurrentRoutingAndFallback(t *testing.T) {
 		t.Fatalf("expected graceful fallback to A, got dir=%s fb=%v", fbVault.Dir, fbUsed)
 	}
 }
+
+func TestBootstrapPrunesStaleMissingVaults(t *testing.T) {
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "appdata")
+	oldDir := filepath.Join(root, "old-v050", "我的想法")
+	newDir := filepath.Join(root, "Documents", "Plainote", "我的想法")
+
+	mgr1, err := NewVaultManager(dataDir, oldDir, "win")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(mgr1.ListVaults("")) != 1 {
+		t.Fatalf("expected 1 vault initially")
+	}
+	// User deletes old unpacked folder and launches new exe pointing to stable defaultDir
+	_ = os.RemoveAll(filepath.Join(root, "old-v050"))
+
+	mgr2, err := NewVaultManager(dataDir, newDir, "win")
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := mgr2.ListVaults("")
+	if len(list) != 1 || list[0].Missing || list[0].Path != newDir {
+		t.Fatalf("expected exactly 1 clean vault at %s, got %+v", newDir, list)
+	}
+}

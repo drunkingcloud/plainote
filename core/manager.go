@@ -72,6 +72,13 @@ func NewVaultManager(dataDir, defaultVaultDir, devicePrefix string) (*VaultManag
 			return m, nil
 		}
 	}
+	// None of the registered vaults exist on disk anymore; prune stale entries
+	// so fresh bootstrap always starts cleanly with 1 valid vault (no zombie missing entry).
+	if len(m.reg.Vaults) > 0 {
+		m.reg.Vaults = nil
+		m.reg.CurrentPath = ""
+		_ = m.saveRegistry()
+	}
 	if defaultVaultDir == "" {
 		defaultVaultDir = filepath.Join(dataDir, "我的想法")
 	}
