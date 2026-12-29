@@ -372,8 +372,7 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 	}
 	v.Refresh()
 	q := r.URL.Query()
-	all := v.AllMessages()
-	AnnotateRefs(all)
+	all := v.AllMessagesAnnotated()
 
 	stats := map[string]int{"total": 0, "trash": 0}
 	tagCounts := map[string]int{}

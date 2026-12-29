@@ -129,8 +129,8 @@ func TestFlipSidePersistsAndLegacyMyndMigration(t *testing.T) {
 	}
 	v2, _ := OpenOrInitVault(dir, "win-test")
 	all := v2.AllMessages()
-	if len(all) != 1 || all[0].Side != "l" {
-		t.Fatalf("side not persisted: %+v", all)
+	if len(all) != 1 || all[0].Side != "l" || all[0].MTime != 0 {
+		t.Fatalf("side not persisted or MTime unexpectedly set: %+v", all)
 	}
 }
 

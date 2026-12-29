@@ -26,10 +26,12 @@ type Vault struct {
 	Config   VaultConfig
 	ReadOnly bool
 
-	mu     sync.Mutex
-	days   map[string]cachedDay
-	rev    uint64
-	loaded bool
+	mu        sync.Mutex
+	days      map[string]cachedDay
+	rev       uint64
+	loaded    bool
+	cachedRev uint64
+	cachedAll []Message
 }
 
 // OpenOrInitVault opens a vault folder, initializing .plainote/vault.json if missing (when writable).
@@ -237,6 +239,24 @@ func (v *Vault) AllMessages() []Message {
 	return v.allMessagesLocked()
 }
 
+// AllMessagesAnnotated returns a cached, sorted, ref-annotated read-only slice of all messages.
+// Rebuilt only when the vault revision changes, making /api/state fast even at 30,000+ notes.
+func (v *Vault) AllMessagesAnnotated() []Message {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if !v.loaded {
+		v.refreshLocked()
+	}
+	if v.cachedAll != nil && v.cachedRev == v.rev {
+		return v.cachedAll
+	}
+	all := v.allMessagesLocked()
+	AnnotateRefs(all)
+	v.cachedAll = all
+	v.cachedRev = v.rev
+	return all
+}
+
 func (v *Vault) allMessagesLocked() []Message {
 	if !v.loaded {
 		v.refreshLocked()
@@ -423,23 +443,40 @@ func (v *Vault) MutateMessage(id string, fn func(m *Message) error) error {
 }
 
 func (v *Vault) FlipSide(id, today string) (string, error) {
-	var newSide string
-	err := v.MutateMessage(id, func(m *Message) error {
-		curRight := m.Date == today
-		if m.Side == "r" {
-			curRight = true
-		} else if m.Side == "l" {
-			curRight = false
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.ReadOnly {
+		return "", fmt.Errorf("当前库为只读模式，无法写入")
+	}
+	for date, cd := range v.days {
+		for i, s := range cd.segs {
+			if s.Msg != nil && s.Msg.ID == id {
+				cp := *s.Msg
+				curRight := cp.Date == today
+				if cp.Side == "r" {
+					curRight = true
+				} else if cp.Side == "l" {
+					curRight = false
+				}
+				if curRight {
+					cp.Side = "l"
+				} else {
+					cp.Side = "r"
+				}
+				if v.DeviceID != "" {
+					cp.Dev = v.DeviceID
+				}
+				Enrich(&cp)
+				segs := append([]Segment{}, cd.segs...)
+				segs[i] = Segment{Raw: Serialize(&cp), Msg: &cp}
+				if err := v.saveDayLocked(date, segs); err != nil {
+					return "", err
+				}
+				return cp.Side, nil
+			}
 		}
-		if curRight {
-			m.Side = "l"
-		} else {
-			m.Side = "r"
-		}
-		newSide = m.Side
-		return nil
-	})
-	return newSide, err
+	}
+	return "", fmt.Errorf("找不到消息 %s", id)
 }
 
 func (v *Vault) LoadTombstones() TombstoneFile {

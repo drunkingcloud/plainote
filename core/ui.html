@@ -650,7 +650,8 @@ function syncNav(){
     ||(view.q?'搜索：'+view.q:'')||(view.filter==='trash'?'回收站':'全部笔记');
 }
 document.querySelectorAll('#filters button').forEach(b=>b.onclick=()=>{
-  view={filter:b.dataset.f,date:'',tag:'',q:view.q,refby:'',limit:100};
+  view={filter:b.dataset.f,date:'',tag:'',q:'',refby:'',limit:100};
+  $('#search').value=''; $('#tagDrop').classList.remove('show');
   syncNav(); closeDrawer(); load();
 });
 
