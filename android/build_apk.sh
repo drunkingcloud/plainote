@@ -58,8 +58,8 @@ cp -r "$APP_DIR/jniLibs/." "$OUT_DIR/apk_stage/lib/"
   --ks-key-alias "$KEY_ALIAS" \
   --ks-pass "pass:$KEY_PASS" \
   --key-pass "pass:$KEY_PASS" \
-  --out "$DIST_DIR/Plainote-android-v0.5.0.apk" \
+  --out "$DIST_DIR/Plainote-android-v0.5.1.apk" \
   "$OUT_DIR/aligned.apk"
 
-"$BUILD_TOOLS/apksigner" verify --print-certs "$DIST_DIR/Plainote-android-v0.5.0.apk"
-ls -lh "$DIST_DIR/Plainote-android-v0.5.0.apk" "$KEYSTORE"
+"$BUILD_TOOLS/apksigner" verify --print-certs "$DIST_DIR/Plainote-android-v0.5.1.apk"
+ls -lh "$DIST_DIR/Plainote-android-v0.5.1.apk" "$KEYSTORE"

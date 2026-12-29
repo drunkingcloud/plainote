@@ -35,19 +35,29 @@ type SyncStatus struct {
 	LastError   string `json:"lastError,omitempty"`
 }
 
+type vaultSyncCtrl struct {
+	busy   bool
+	timer  *time.Timer
+	status SyncStatus
+}
+
+type sseEvent struct {
+	VaultKey      string `json:"v"`
+	Rev           uint64 `json:"rev"`
+	VaultsChanged bool   `json:"vaultsChanged,omitempty"`
+}
+
 type Server struct {
 	Mgr     *VaultManager
 	Secrets *SecretStore
 	Opts    ServerOptions
 
 	subMu sync.Mutex
-	subs  map[chan uint64]struct{}
+	subs  map[chan sseEvent]struct{}
 	stop  chan struct{}
 
 	syncMu    sync.Mutex
-	syncState map[string]SyncStatus // vaultID -> status
-	syncTimer *time.Timer
-	syncBusy  bool
+	syncCtrls map[string]*vaultSyncCtrl // vaultKey -> controller
 }
 
 func NewServer(mgr *VaultManager, opts ServerOptions) *Server {
@@ -55,9 +65,9 @@ func NewServer(mgr *VaultManager, opts ServerOptions) *Server {
 		Mgr:       mgr,
 		Secrets:   NewSecretStore(mgr.DataDir),
 		Opts:      opts,
-		subs:      map[chan uint64]struct{}{},
+		subs:      map[chan sseEvent]struct{}{},
 		stop:      make(chan struct{}),
-		syncState: map[string]SyncStatus{},
+		syncCtrls: map[string]*vaultSyncCtrl{},
 	}
 	go s.watchLoop()
 	return s
@@ -69,68 +79,106 @@ func (s *Server) Close() {
 	default:
 		close(s.stop)
 	}
+	s.syncMu.Lock()
+	for _, c := range s.syncCtrls {
+		if c.timer != nil {
+			c.timer.Stop()
+		}
+	}
+	s.syncMu.Unlock()
 }
 
 func (s *Server) watchLoop() {
 	ticker := time.NewTicker(1500 * time.Millisecond)
 	defer ticker.Stop()
-	var lastRev uint64
+	lastRevs := map[string]uint64{}
 	for {
 		select {
 		case <-s.stop:
 			return
 		case <-ticker.C:
-			v := s.Mgr.Current()
-			if v == nil {
-				continue
-			}
-			changed := v.Refresh()
-			if !v.ReadOnly {
-				if merged := v.MergeExternalConflictFiles(); merged > 0 {
-					changed = true
+			for _, v := range s.Mgr.OpenedVaults() {
+				if v == nil {
+					continue
 				}
-			}
-			rev := v.Rev()
-			if changed || rev != lastRev {
-				lastRev = rev
-				s.broadcast(rev)
+				changed := v.Refresh()
+				if !v.ReadOnly {
+					if merged := v.MergeExternalConflictFiles(); merged > 0 {
+						changed = true
+					}
+				}
+				key := VaultKey(v.Dir)
+				rev := v.Rev()
+				if changed || lastRevs[key] != rev {
+					lastRevs[key] = rev
+					s.broadcast(sseEvent{VaultKey: key, Rev: rev})
+				}
 			}
 		}
 	}
 }
 
-func (s *Server) broadcast(rev uint64) {
+func (s *Server) broadcast(ev sseEvent) {
 	s.subMu.Lock()
 	defer s.subMu.Unlock()
 	for ch := range s.subs {
 		select {
-		case ch <- rev:
+		case ch <- ev:
 		default:
 		}
 	}
 }
 
-func (s *Server) getSyncStatus(vaultID string) SyncStatus {
+func (s *Server) resolveVault(r *http.Request) (*Vault, string, bool) {
+	reqKey := strings.TrimSpace(r.URL.Query().Get("v"))
+	if reqKey == "" {
+		reqKey = strings.TrimSpace(r.Header.Get("X-Plainote-Vault"))
+	}
+	v, fallback := s.Mgr.Resolve(reqKey)
+	if v == nil {
+		return nil, "", fallback
+	}
+	return v, VaultKey(v.Dir), fallback
+}
+
+func (s *Server) getOrCreateCtrlLocked(vaultKey string) *vaultSyncCtrl {
+	c, ok := s.syncCtrls[vaultKey]
+	if !ok {
+		c = &vaultSyncCtrl{status: SyncStatus{State: "idle"}}
+		s.syncCtrls[vaultKey] = c
+	}
+	return c
+}
+
+func (s *Server) stopCtrl(vaultKey string) {
+	s.syncMu.Lock()
+	if c, ok := s.syncCtrls[vaultKey]; ok {
+		if c.timer != nil {
+			c.timer.Stop()
+		}
+		delete(s.syncCtrls, vaultKey)
+	}
+	s.syncMu.Unlock()
+}
+
+func (s *Server) getSyncStatus(vaultKey string) SyncStatus {
 	s.syncMu.Lock()
 	defer s.syncMu.Unlock()
-	st, ok := s.syncState[vaultID]
-	if !ok {
-		return SyncStatus{State: "idle"}
+	if c, ok := s.syncCtrls[vaultKey]; ok {
+		return c.status
 	}
-	return st
+	return SyncStatus{State: "idle"}
 }
 
-func (s *Server) setSyncStatus(vaultID string, st SyncStatus) {
+func (s *Server) setSyncStatus(v *Vault, st SyncStatus) {
+	key := VaultKey(v.Dir)
 	s.syncMu.Lock()
-	s.syncState[vaultID] = st
+	s.getOrCreateCtrlLocked(key).status = st
 	s.syncMu.Unlock()
-	if v := s.Mgr.Current(); v != nil {
-		s.broadcast(v.Rev())
-	}
+	s.broadcast(sseEvent{VaultKey: key, Rev: v.Rev()})
 }
 
-func (s *Server) scheduleAutoSync() {
-	v := s.Mgr.Current()
+func (s *Server) scheduleAutoSync(v *Vault) {
 	if v == nil || v.ReadOnly {
 		return
 	}
@@ -142,17 +190,18 @@ func (s *Server) scheduleAutoSync() {
 	if delay < 2*time.Second {
 		delay = 15 * time.Second
 	}
+	key := VaultKey(v.Dir)
 	s.syncMu.Lock()
-	if s.syncTimer != nil {
-		s.syncTimer.Stop()
+	ctrl := s.getOrCreateCtrlLocked(key)
+	if ctrl.timer != nil {
+		ctrl.timer.Stop()
 	}
-	vaultID := v.Meta.VaultID
-	s.syncTimer = time.AfterFunc(delay, func() {
-		cur := s.Mgr.Current()
-		if cur == nil || cur.Meta.VaultID != vaultID {
+	ctrl.timer = time.AfterFunc(delay, func() {
+		target, fallback := s.Mgr.Resolve(key)
+		if target == nil || fallback {
 			return
 		}
-		_, _ = s.runSyncForVault(context.Background(), cur, SyncOptions{
+		_, _ = s.runSyncForVault(context.Background(), target, SyncOptions{
 			Mode:        "merge",
 			SnapshotDir: filepath.Join(s.Mgr.DataDir, "snapshots"),
 		})
@@ -185,34 +234,38 @@ func (s *Server) buildTransport(v *Vault, overrideURL, overridePath, overrideUse
 }
 
 func (s *Server) runSyncForVault(ctx context.Context, v *Vault, opts SyncOptions) (*SyncResult, error) {
+	key := VaultKey(v.Dir)
 	s.syncMu.Lock()
-	if s.syncBusy {
+	ctrl := s.getOrCreateCtrlLocked(key)
+	if ctrl.busy {
 		s.syncMu.Unlock()
-		return nil, fmt.Errorf("同步正在进行中，请稍候")
+		return nil, fmt.Errorf("当前库正在同步中，请稍候")
 	}
-	s.syncBusy = true
-	s.syncState[v.Meta.VaultID] = SyncStatus{State: "syncing", LastSummary: "正在同步…"}
+	ctrl.busy = true
+	ctrl.status = SyncStatus{State: "syncing", LastSummary: "正在同步…"}
 	s.syncMu.Unlock()
-	s.broadcast(v.Rev())
+	s.broadcast(sseEvent{VaultKey: key, Rev: v.Rev()})
 
 	defer func() {
 		s.syncMu.Lock()
-		s.syncBusy = false
+		if c, ok := s.syncCtrls[key]; ok {
+			c.busy = false
+		}
 		s.syncMu.Unlock()
 	}()
 
 	tr, err := s.buildTransport(v, "", "", "", "")
 	if err != nil {
-		s.setSyncStatus(v.Meta.VaultID, SyncStatus{State: "error", LastError: err.Error()})
+		s.setSyncStatus(v, SyncStatus{State: "error", LastError: err.Error()})
 		return nil, err
 	}
 	engine := NewSyncEngine(v, tr)
 	res, err := engine.Sync(ctx, opts)
 	if err != nil {
-		s.setSyncStatus(v.Meta.VaultID, SyncStatus{State: "error", LastError: err.Error()})
+		s.setSyncStatus(v, SyncStatus{State: "error", LastError: err.Error()})
 		return nil, err
 	}
-	s.setSyncStatus(v.Meta.VaultID, SyncStatus{
+	s.setSyncStatus(v, SyncStatus{
 		State:       "ok",
 		LastSyncAt:  res.SyncedAt,
 		LastSummary: res.Summary,
@@ -283,7 +336,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
 
-	ch := make(chan uint64, 4)
+	ch := make(chan sseEvent, 8)
 	s.subMu.Lock()
 	s.subs[ch] = struct{}{}
 	s.subMu.Unlock()
@@ -303,15 +356,16 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 			return
 		case <-s.stop:
 			return
-		case rev := <-ch:
-			_, _ = fmt.Fprintf(w, "event: reload\ndata: %d\n\n", rev)
+		case ev := <-ch:
+			b, _ := json.Marshal(ev)
+			_, _ = fmt.Fprintf(w, "event: reload\ndata: %s\n\n", b)
 			flusher.Flush()
 		}
 	}
 }
 
 func (s *Server) state(w http.ResponseWriter, r *http.Request) {
-	v := s.Mgr.Current()
+	v, key, fallback := s.resolveVault(r)
 	if v == nil {
 		jsonOut(w, 500, map[string]string{"error": "没有打开的库"})
 		return
@@ -459,9 +513,10 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 		return tags[i].Name < tags[j].Name
 	})
 
+	vaultList := s.Mgr.ListVaults(key)
 	dupCopy := false
-	for _, vs := range s.Mgr.ListVaults() {
-		if vs.Current {
+	for _, vs := range vaultList {
+		if vs.Key == key {
 			dupCopy = vs.DuplicateCopy
 			break
 		}
@@ -470,6 +525,7 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 	cfg := v.GetConfig()
 	jsonOut(w, 200, map[string]any{
 		"vault": map[string]any{
+			"key":           key,
 			"name":          v.Meta.Name,
 			"path":          v.Dir,
 			"vaultId":       v.Meta.VaultID,
@@ -477,18 +533,20 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 			"duplicateCopy": dupCopy,
 			"syncEnabled":   cfg.SyncProvider == "webdav" && cfg.WebDAVURL != "",
 		},
-		"syncStatus":   s.getSyncStatus(v.Meta.VaultID),
-		"today":        time.Now().Format("2006-01-02"),
-		"platform":     s.Opts.Platform,
-		"canPickDir":   s.Opts.DirPicker != nil,
-		"defaultDir":   s.Opts.DefaultDir,
-		"rev":          v.Rev(),
-		"stats":        stats,
-		"months":       months,
-		"tags":         tags,
-		"messages":     msgs,
-		"totalMatched": totalMatched,
-		"hasMore":      hasMore,
+		"vaultFallback": fallback,
+		"vaults":        vaultList,
+		"syncStatus":    s.getSyncStatus(key),
+		"today":         time.Now().Format("2006-01-02"),
+		"platform":      s.Opts.Platform,
+		"canPickDir":    s.Opts.DirPicker != nil,
+		"defaultDir":    s.Opts.DefaultDir,
+		"rev":           v.Rev(),
+		"stats":         stats,
+		"months":        months,
+		"tags":          tags,
+		"messages":      msgs,
+		"totalMatched":  totalMatched,
+		"hasMore":       hasMore,
 	})
 }
 
@@ -497,7 +555,7 @@ func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, 405, map[string]string{"error": "仅支持 POST"})
 		return
 	}
-	v := s.Mgr.Current()
+	v, key, _ := s.resolveVault(r)
 	var body struct {
 		Text  string `json:"text"`
 		RefID string `json:"refId"`
@@ -508,8 +566,8 @@ func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
-	s.broadcast(v.Rev())
-	s.scheduleAutoSync()
+	s.broadcast(sseEvent{VaultKey: key, Rev: v.Rev()})
+	s.scheduleAutoSync(v)
 	jsonOut(w, 200, msg)
 }
 
@@ -529,7 +587,7 @@ func (s *Server) messageAction(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
 
-	v := s.Mgr.Current()
+	v, key, _ := s.resolveVault(r)
 	var err error
 	switch act {
 	case "trash":
@@ -593,8 +651,8 @@ func (s *Server) messageAction(w http.ResponseWriter, r *http.Request) {
 		var side string
 		side, err = v.FlipSide(id, time.Now().Format("2006-01-02"))
 		if err == nil {
-			s.broadcast(v.Rev())
-			s.scheduleAutoSync()
+			s.broadcast(sseEvent{VaultKey: key, Rev: v.Rev()})
+			s.scheduleAutoSync(v)
 			jsonOut(w, 200, map[string]any{"ok": true, "side": side})
 			return
 		}
@@ -606,13 +664,13 @@ func (s *Server) messageAction(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
-	s.broadcast(v.Rev())
-	s.scheduleAutoSync()
+	s.broadcast(sseEvent{VaultKey: key, Rev: v.Rev()})
+	s.scheduleAutoSync(v)
 	jsonOut(w, 200, map[string]bool{"ok": true})
 }
 
 func (s *Server) syncConfig(w http.ResponseWriter, r *http.Request) {
-	v := s.Mgr.Current()
+	v, key, _ := s.resolveVault(r)
 	if v == nil {
 		jsonOut(w, 400, map[string]string{"error": "没有打开的库"})
 		return
@@ -625,7 +683,7 @@ func (s *Server) syncConfig(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, 200, map[string]any{
 			"config":      cfg,
 			"hasPassword": s.Secrets.HasWebDAVPassword(v.Meta.VaultID),
-			"status":      s.getSyncStatus(v.Meta.VaultID),
+			"status":      s.getSyncStatus(key),
 			"vaultId":     v.Meta.VaultID,
 			"vaultName":   v.Meta.Name,
 		})
@@ -660,7 +718,7 @@ func (s *Server) syncConfig(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.broadcast(v.Rev())
+	s.broadcast(sseEvent{VaultKey: key, Rev: v.Rev()})
 	jsonOut(w, 200, map[string]any{
 		"ok":          true,
 		"config":      v.GetConfig(),
@@ -669,7 +727,7 @@ func (s *Server) syncConfig(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) syncTest(w http.ResponseWriter, r *http.Request) {
-	v := s.Mgr.Current()
+	v, _, _ := s.resolveVault(r)
 	var body struct {
 		WebDAVURL  string `json:"webdavUrl"`
 		WebDAVUser string `json:"webdavUser"`
@@ -697,7 +755,7 @@ func (s *Server) syncTest(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) syncPreview(w http.ResponseWriter, r *http.Request) {
-	v := s.Mgr.Current()
+	v, _, _ := s.resolveVault(r)
 	var body struct {
 		WebDAVURL  string `json:"webdavUrl"`
 		WebDAVUser string `json:"webdavUser"`
@@ -721,7 +779,7 @@ func (s *Server) syncPreview(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) syncRun(w http.ResponseWriter, r *http.Request) {
-	v := s.Mgr.Current()
+	v, _, _ := s.resolveVault(r)
 	var body struct {
 		Mode               string `json:"mode"`
 		ForceVaultMismatch bool   `json:"forceVaultMismatch"`
@@ -742,8 +800,9 @@ func (s *Server) syncRun(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listVaults(w http.ResponseWriter, r *http.Request) {
+	_, key, _ := s.resolveVault(r)
 	jsonOut(w, 200, map[string]any{
-		"vaults":     s.Mgr.ListVaults(),
+		"vaults":     s.Mgr.ListVaults(key),
 		"defaultDir": s.Opts.DefaultDir,
 		"canPickDir": s.Opts.DirPicker != nil,
 	})
@@ -760,8 +819,9 @@ func (s *Server) createVault(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
-	s.broadcast(v.Rev())
-	jsonOut(w, 200, map[string]any{"ok": true, "path": v.Dir, "name": v.Meta.Name})
+	key := VaultKey(v.Dir)
+	s.broadcast(sseEvent{VaultKey: "*", Rev: v.Rev(), VaultsChanged: true})
+	jsonOut(w, 200, map[string]any{"ok": true, "key": key, "path": v.Dir, "name": v.Meta.Name})
 }
 
 func (s *Server) openVault(w http.ResponseWriter, r *http.Request) {
@@ -774,8 +834,9 @@ func (s *Server) openVault(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
-	s.broadcast(v.Rev())
-	jsonOut(w, 200, map[string]any{"ok": true, "path": v.Dir, "name": v.Meta.Name, "readOnly": v.ReadOnly})
+	key := VaultKey(v.Dir)
+	s.broadcast(sseEvent{VaultKey: "*", Rev: v.Rev(), VaultsChanged: true})
+	jsonOut(w, 200, map[string]any{"ok": true, "key": key, "path": v.Dir, "name": v.Meta.Name, "readOnly": v.ReadOnly})
 }
 
 func (s *Server) switchVault(w http.ResponseWriter, r *http.Request) {
@@ -793,8 +854,8 @@ func (s *Server) forkVault(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
-	s.broadcast(v.Rev())
-	jsonOut(w, 200, map[string]any{"ok": true, "vaultId": v.Meta.VaultID})
+	s.broadcast(sseEvent{VaultKey: "*", Rev: v.Rev(), VaultsChanged: true})
+	jsonOut(w, 200, map[string]any{"ok": true, "key": VaultKey(v.Dir), "vaultId": v.Meta.VaultID})
 }
 
 func (s *Server) relocateVault(w http.ResponseWriter, r *http.Request) {
@@ -803,13 +864,14 @@ func (s *Server) relocateVault(w http.ResponseWriter, r *http.Request) {
 		NewPath string `json:"newPath"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
+	s.stopCtrl(VaultKey(body.OldPath))
 	v, err := s.Mgr.RelocateVault(body.OldPath, body.NewPath)
 	if err != nil {
 		jsonOut(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
-	s.broadcast(v.Rev())
-	jsonOut(w, 200, map[string]any{"ok": true, "path": v.Dir})
+	s.broadcast(sseEvent{VaultKey: "*", Rev: v.Rev(), VaultsChanged: true})
+	jsonOut(w, 200, map[string]any{"ok": true, "key": VaultKey(v.Dir), "path": v.Dir})
 }
 
 func (s *Server) removeVault(w http.ResponseWriter, r *http.Request) {
@@ -817,11 +879,12 @@ func (s *Server) removeVault(w http.ResponseWriter, r *http.Request) {
 		Path string `json:"path"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
+	s.stopCtrl(VaultKey(body.Path))
 	if err := s.Mgr.RemoveVault(body.Path); err != nil {
 		jsonOut(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
-	s.broadcast(s.Mgr.Current().Rev())
+	s.broadcast(sseEvent{VaultKey: "*", Rev: s.Mgr.Current().Rev(), VaultsChanged: true})
 	jsonOut(w, 200, map[string]bool{"ok": true})
 }
 
@@ -830,11 +893,12 @@ func (s *Server) deleteVault(w http.ResponseWriter, r *http.Request) {
 		Path string `json:"path"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
+	s.stopCtrl(VaultKey(body.Path))
 	if err := s.Mgr.DeleteVault(body.Path); err != nil {
 		jsonOut(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
-	s.broadcast(s.Mgr.Current().Rev())
+	s.broadcast(sseEvent{VaultKey: "*", Rev: s.Mgr.Current().Rev(), VaultsChanged: true})
 	jsonOut(w, 200, map[string]bool{"ok": true})
 }
 
@@ -860,8 +924,8 @@ func (s *Server) importZipVault(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
-	s.broadcast(v.Rev())
-	jsonOut(w, 200, map[string]any{"ok": true, "path": v.Dir, "name": v.Meta.Name, "report": rep})
+	s.broadcast(sseEvent{VaultKey: "*", Rev: v.Rev(), VaultsChanged: true})
+	jsonOut(w, 200, map[string]any{"ok": true, "key": VaultKey(v.Dir), "path": v.Dir, "name": v.Meta.Name, "report": rep})
 }
 
 func (s *Server) pickDir(w http.ResponseWriter, r *http.Request) {
@@ -885,7 +949,7 @@ func (s *Server) pickDir(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) exportZip(w http.ResponseWriter, r *http.Request) {
-	v := s.Mgr.Current()
+	v, _, _ := s.resolveVault(r)
 	safeName := regexp.MustCompile(`[^\p{L}\p{N}_\-]+`).ReplaceAllString(v.Meta.Name, "_")
 	if safeName == "" {
 		safeName = "Plainote"
@@ -907,19 +971,19 @@ func (s *Server) importZip(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, 400, map[string]string{"error": "读取失败"})
 		return
 	}
-	v := s.Mgr.Current()
+	v, key, _ := s.resolveVault(r)
 	rep, err := v.ImportZip(data)
 	if err != nil {
 		jsonOut(w, 400, map[string]string{"error": "导入失败：" + err.Error()})
 		return
 	}
-	s.broadcast(v.Rev())
-	s.scheduleAutoSync()
+	s.broadcast(sseEvent{VaultKey: key, Rev: v.Rev()})
+	s.scheduleAutoSync(v)
 	jsonOut(w, 200, rep)
 }
 
 func (s *Server) simulate(w http.ResponseWriter, r *http.Request) {
-	v := s.Mgr.Current()
+	v, _, _ := s.resolveVault(r)
 	items, err := v.SimulateFork(time.Now().Format("2006-01-02"))
 	if err != nil {
 		jsonOut(w, 400, map[string]string{"error": "笔记太少，先写至少 2 条再模拟"})
@@ -933,7 +997,7 @@ func (s *Server) raw(w http.ResponseWriter, r *http.Request) {
 	if !regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`).MatchString(date) {
 		date = time.Now().Format("2006-01-02")
 	}
-	v := s.Mgr.Current()
+	v, _, _ := s.resolveVault(r)
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	_, _ = w.Write([]byte(v.RawDay(date)))
 }

@@ -10,6 +10,14 @@ import (
 	"time"
 )
 
+// VaultKey computes a short, deterministic key from a canonical vault path.
+// Using path hash (instead of vaultId) uniquely identifies duplicate vaultId copies
+// without exposing raw filesystem paths in URLs.
+func VaultKey(path string) string {
+	return SHA256Hex([]byte(strings.ToLower(cleanPath(path))))[:12]
+}
+
+// VaultManager manages the global vault registry and a concurrent pool of opened Vault instances.
 type VaultManager struct {
 	DataDir      string
 	DevicePrefix string
@@ -17,6 +25,7 @@ type VaultManager struct {
 	mu      sync.Mutex
 	reg     VaultRegistry
 	current *Vault
+	opened  map[string]*Vault // vaultKey -> *Vault
 }
 
 func NewVaultManager(dataDir, defaultVaultDir, devicePrefix string) (*VaultManager, error) {
@@ -29,6 +38,7 @@ func NewVaultManager(dataDir, defaultVaultDir, devicePrefix string) (*VaultManag
 	m := &VaultManager{
 		DataDir:      dataDir,
 		DevicePrefix: devicePrefix,
+		opened:       map[string]*Vault{},
 	}
 	m.loadRegistry()
 	if m.reg.DeviceID == "" {
@@ -49,13 +59,13 @@ func NewVaultManager(dataDir, defaultVaultDir, devicePrefix string) (*VaultManag
 	}
 
 	if m.reg.CurrentPath != "" {
-		if v, err := OpenOrInitVault(m.reg.CurrentPath, m.reg.DeviceID); err == nil {
+		if v, err := m.openOrReuseLocked(m.reg.CurrentPath); err == nil {
 			m.current = v
 			return m, nil
 		}
 	}
 	for _, e := range m.reg.Vaults {
-		if v, err := OpenOrInitVault(e.Path, m.reg.DeviceID); err == nil {
+		if v, err := m.openOrReuseLocked(e.Path); err == nil {
 			m.current = v
 			m.reg.CurrentPath = e.Path
 			_ = m.saveRegistry()
@@ -74,6 +84,20 @@ func NewVaultManager(dataDir, defaultVaultDir, devicePrefix string) (*VaultManag
 	}
 	v.SeedIfEmpty()
 	return m, nil
+}
+
+func (m *VaultManager) openOrReuseLocked(dir string) (*Vault, error) {
+	target := cleanPath(dir)
+	key := VaultKey(target)
+	if existing, ok := m.opened[key]; ok {
+		return existing, nil
+	}
+	v, err := OpenOrInitVault(target, m.reg.DeviceID)
+	if err != nil {
+		return nil, err
+	}
+	m.opened[key] = v
+	return v, nil
 }
 
 func (m *VaultManager) regPath() string {
@@ -114,6 +138,41 @@ func (m *VaultManager) Current() *Vault {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.current
+}
+
+// Resolve returns the Vault for the given vaultKey (opening it lazily into the shared pool if registered).
+// If key is empty, returns Current(). Returns (vault, fallbackUsed).
+func (m *VaultManager) Resolve(key string) (*Vault, bool) {
+	key = strings.TrimSpace(key)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if key == "" {
+		return m.current, false
+	}
+	if v, ok := m.opened[key]; ok {
+		return v, false
+	}
+	for _, e := range m.reg.Vaults {
+		if VaultKey(e.Path) == key {
+			if v, err := m.openOrReuseLocked(e.Path); err == nil {
+				return v, false
+			}
+			break
+		}
+	}
+	return m.current, true
+}
+
+// OpenedVaults returns a snapshot of all currently loaded Vault instances (for multi-vault hot reload).
+func (m *VaultManager) OpenedVaults() []*Vault {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]*Vault, 0, len(m.opened))
+	for _, v := range m.opened {
+		out = append(out, v)
+	}
+	return out
 }
 
 func (m *VaultManager) CreateVault(parentDir, name string) (*Vault, error) {
@@ -176,7 +235,7 @@ func (m *VaultManager) OpenVault(dir string) (*Vault, error) {
 		}
 	}
 
-	v, err := OpenOrInitVault(target, m.reg.DeviceID)
+	v, err := m.openOrReuseLocked(target)
 	if err != nil {
 		return nil, err
 	}
@@ -209,7 +268,9 @@ func (m *VaultManager) OpenVault(dir string) (*Vault, error) {
 
 func (m *VaultManager) ForkVault(path, newName string) (*Vault, error) {
 	target := cleanPath(path)
-	v, err := OpenOrInitVault(target, m.reg.DeviceID)
+	m.mu.Lock()
+	v, err := m.openOrReuseLocked(target)
+	m.mu.Unlock()
 	if err != nil {
 		return nil, err
 	}
@@ -244,6 +305,7 @@ func (m *VaultManager) RelocateVault(oldPath, newPath string) (*Vault, error) {
 	newClean := cleanPath(newPath)
 
 	m.mu.Lock()
+	delete(m.opened, VaultKey(oldClean))
 	for i := range m.reg.Vaults {
 		if strings.EqualFold(cleanPath(m.reg.Vaults[i].Path), oldClean) {
 			m.reg.Vaults = append(m.reg.Vaults[:i], m.reg.Vaults[i+1:]...)
@@ -274,10 +336,11 @@ func (m *VaultManager) RemoveVault(path string) error {
 	if idx < 0 {
 		return fmt.Errorf("未找到该库")
 	}
+	delete(m.opened, VaultKey(target))
 	m.reg.Vaults = append(m.reg.Vaults[:idx], m.reg.Vaults[idx+1:]...)
 	if strings.EqualFold(cleanPath(m.reg.CurrentPath), target) {
 		next := m.reg.Vaults[0]
-		if v, err := OpenOrInitVault(next.Path, m.reg.DeviceID); err == nil {
+		if v, err := m.openOrReuseLocked(next.Path); err == nil {
 			m.current = v
 			m.reg.CurrentPath = next.Path
 		}
@@ -293,11 +356,18 @@ func (m *VaultManager) DeleteVault(path string) error {
 	return os.RemoveAll(target)
 }
 
-func (m *VaultManager) ListVaults() []VaultSummary {
+// ListVaults returns summaries of all registered vaults, marking activeKey (or currentPath if empty) as Current.
+func (m *VaultManager) ListVaults(activeKey string) []VaultSummary {
 	m.mu.Lock()
 	entries := append([]RegistryEntry{}, m.reg.Vaults...)
-	curPath := cleanPath(m.reg.CurrentPath)
-	curVault := m.current
+	curKey := VaultKey(m.reg.CurrentPath)
+	if activeKey != "" {
+		curKey = activeKey
+	}
+	openedSnap := make(map[string]*Vault, len(m.opened))
+	for k, v := range m.opened {
+		openedSnap[k] = v
+	}
 	devID := m.reg.DeviceID
 	m.mu.Unlock()
 
@@ -305,17 +375,19 @@ func (m *VaultManager) ListVaults() []VaultSummary {
 	out := make([]VaultSummary, 0, len(entries))
 	for _, e := range entries {
 		p := cleanPath(e.Path)
+		k := VaultKey(p)
 		sum := VaultSummary{
+			Key:     k,
 			Path:    p,
 			Name:    e.Name,
 			VaultID: e.VaultID,
-			Current: strings.EqualFold(p, curPath),
+			Current: k == curKey,
 		}
-		if sum.Current && curVault != nil {
-			sum.Name = curVault.Meta.Name
-			sum.VaultID = curVault.Meta.VaultID
-			sum.Count = curVault.MessageCount()
-			sum.ReadOnly = curVault.ReadOnly
+		if v, ok := openedSnap[k]; ok {
+			sum.Name = v.Meta.Name
+			sum.VaultID = v.Meta.VaultID
+			sum.Count = v.MessageCount()
+			sum.ReadOnly = v.ReadOnly
 		} else {
 			if st, err := os.Stat(p); err != nil || !st.IsDir() {
 				sum.Missing = true

@@ -90,8 +90,9 @@ type VaultRegistry struct {
 	Vaults      []RegistryEntry `json:"vaults"`
 }
 
-// VaultSummary is returned to the UI for the vault management dialog.
+// VaultSummary is returned to the UI for the vault management dialog and quick switcher.
 type VaultSummary struct {
+	Key             string `json:"key"`
 	Path            string `json:"path"`
 	Name            string `json:"name"`
 	VaultID         string `json:"vaultId"`

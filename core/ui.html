@@ -65,11 +65,32 @@ h4{margin:4px 10px 4px;font-size:12px;color:var(--muted);font-weight:600;letter-
 
 /* Main */
 #main{flex:1;display:flex;flex-direction:column;min-width:0;height:100%}
-#top{display:flex;align-items:center;gap:8px;padding:12px 18px;border-bottom:1px solid var(--line);background:var(--panel);flex:none}
-#menuBtn{display:none;font-size:20px;padding:4px 8px;border-radius:8px}
+#top{display:flex;align-items:center;gap:8px;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--panel);flex:none;position:relative}
+#menuBtn{display:none;font-size:20px;padding:4px 8px;border-radius:8px;flex:none}
 #menuBtn:hover{background:var(--tag)}
-#top .title{font-size:16px;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#top .sub{color:var(--muted);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.topMid{min-width:0;display:flex;flex-direction:column;gap:2px;position:relative}
+#quickVaultBtn{display:inline-flex;align-items:center;gap:5px;padding:4px 10px 4px 8px;border-radius:10px;font-size:15.5px;font-weight:700;max-width:220px;text-align:left;background:transparent;transition:background .15s}
+#quickVaultBtn:hover{background:var(--tag)}
+#quickVaultBtn .qvName{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#quickVaultBtn .qvCarat{font-size:11px;color:var(--muted);flex:none}
+#viewSub{color:var(--muted);font-size:11.5px;padding-left:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* Quick Vault Switcher Popover */
+#quickVaultMenu{display:none;position:absolute;left:0;top:calc(100% + 6px);width:min(310px,86vw);background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);padding:6px;z-index:45;max-height:70dvh;overflow-y:auto}
+#quickVaultMenu.show{display:flex;flex-direction:column;gap:3px}
+.qvRow{display:flex;align-items:center;gap:6px;border-radius:10px;padding:2px}
+.qvRow:hover{background:var(--tag)}
+.qvRow.cur{background:var(--me)}
+.qvMain{flex:1;min-width:0;display:flex;align-items:center;gap:6px;padding:7px 8px;text-align:left;font-size:14px}
+.qvMain .name{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.qvMain .cnt{font-size:12px;color:var(--muted);flex:none}
+.qvRow.miss .qvMain{opacity:.55}
+.qvNewTab{flex:none;padding:6px 9px;border-radius:8px;font-size:13px;color:var(--muted)}
+.qvNewTab:hover{background:var(--card);color:var(--accent)}
+.qvFoot{border-top:1px solid var(--line);margin-top:4px;padding-top:4px}
+.qvFoot button{width:100%;padding:8px 10px;border-radius:9px;text-align:left;font-size:13.5px;color:var(--accent);font-weight:600}
+.qvFoot button:hover{background:var(--tag)}
+
 .spacer{flex:1}
 .pill{padding:6px 13px;border:1px solid var(--line);border-radius:999px;background:var(--card);font-size:13px;white-space:nowrap}
 .pill:hover{border-color:var(--accent)}
@@ -172,6 +193,8 @@ h4{margin:4px 10px 4px;font-size:12px;color:var(--muted);font-weight:600;letter-
   #side{position:fixed;left:0;top:0;bottom:0;transform:translateX(-102%);transition:transform .2s ease;box-shadow:var(--shadow)}
   body.drawer-open #side{transform:translateX(0)}
   body.drawer-open #backdrop{display:block}
+  #top{padding:10px 12px}
+  #quickVaultBtn{max-width:165px;font-size:15px}
   #stream{padding:12px 12px 8px}
   .bubble{max-width:88%}
   .meta .acts{opacity:1}
@@ -212,9 +235,13 @@ h4{margin:4px 10px 4px;font-size:12px;color:var(--muted);font-weight:600;letter-
 <section id="main">
   <div id="top">
     <button id="menuBtn" title="菜单">☰</button>
-    <div style="min-width:0">
-      <div class="title" id="viewTitle">全部笔记</div>
-      <div class="sub" id="viewSub">纯文本即真源 · 点气泡 ⇄ 换边</div>
+    <div class="topMid">
+      <button id="quickVaultBtn" title="点击快速切换库">
+        <span class="qvName" id="topVaultName">Plainote</span>
+        <span class="qvCarat">▾</span>
+      </button>
+      <div id="viewSub">全部笔记</div>
+      <div id="quickVaultMenu"></div>
     </div>
     <div class="spacer"></div>
     <button class="pill" id="themeBtn">明暗</button>
@@ -241,7 +268,7 @@ h4{margin:4px 10px 4px;font-size:12px;color:var(--muted);font-weight:600;letter-
       <h2>管理库</h2>
       <button class="pill" id="vaultClose">关闭</button>
     </div>
-    <p>每个库就是一个普通文件夹，拷走即完整。不同库的笔记、标签、搜索、引用与同步策略完全隔离。</p>
+    <p>每个库就是一个普通文件夹，拷走即完整。不同库的笔记、标签、搜索、引用与同步策略完全隔离。桌面端可点「↗ 新标签」同时打开多个库。</p>
     <div id="vaultList" style="display:flex;flex-direction:column;gap:8px"></div>
 
     <div class="vForm">
@@ -351,11 +378,26 @@ h4{margin:4px 10px 4px;font-size:12px;color:var(--muted);font-weight:600;letter-
 
 <script>
 const $=s=>document.querySelector(s);
+let activeVaultKey=new URLSearchParams(location.search).get('v')||'';
 let view={filter:'',date:'',tag:'',q:'',refby:'',limit:100};
 let replyTo=null, today='', composing=false, allTags=[], openMonths=new Set();
 let stateData=null, armedDeletePath=null;
+const drafts={}; // per-vault unsent composer draft
 
 if(localStorage.getItem('plainote-theme')==='dark') document.body.classList.add('dark');
+
+function apiUrl(path){
+  if(!activeVaultKey) return path;
+  return path + (path.includes('?') ? '&' : '?') + 'v=' + encodeURIComponent(activeVaultKey);
+}
+function syncUrlKey(key){
+  activeVaultKey=key||'';
+  if(key && history.replaceState){
+    const u=new URL(location.href);
+    u.searchParams.set('v', key);
+    history.replaceState(null,'',u.toString());
+  }
+}
 
 function toast(t){
   const el=$('#toast'); el.textContent=t; el.classList.add('show');
@@ -370,6 +412,61 @@ $('#themeBtn').onclick=()=>{
   const dark=document.body.classList.toggle('dark');
   localStorage.setItem('plainote-theme', dark?'dark':'light');
 };
+
+/* Quick Vault Switcher (1-tap switch + desktop open in new tab) */
+function renderQuickVaultMenu(vaults, platform){
+  const menu=$('#quickVaultMenu');
+  const isMobile=(platform==='android');
+  const rows=(vaults||[]).map(v=>{
+    const cur=(v.key===activeVaultKey);
+    const cls='qvRow'+(cur?' cur':'')+(v.missing?' miss':'');
+    const badge=v.missing?'路径失效':(v.readOnly?'只读':v.count+' 条');
+    const newTabBtn=(!isMobile && !v.missing)
+      ? '<button class="qvNewTab" title="在新标签页并排打开" onclick="event.stopPropagation();openVaultNewTab(\''+esc(v.key)+'\')">↗</button>'
+      : '';
+    return '<div class="'+cls+'">'
+      +'<button class="qvMain" onclick="quickSwitchVault(\''+esc(v.key)+'\','+(v.missing?'true':'false')+')">'
+      +'<span class="name">'+esc(v.name)+'</span>'
+      +'<span class="cnt">'+badge+'</span></button>'
+      +newTabBtn+'</div>';
+  }).join('');
+  menu.innerHTML=rows+'<div class="qvFoot"><button onclick="closeQuickMenu();openVaultModal()">⚙ 管理库（新建 / 打开 / 删除）…</button></div>';
+}
+function closeQuickMenu(){ $('#quickVaultMenu').classList.remove('show'); }
+$('#quickVaultBtn').onclick=(e)=>{
+  e.stopPropagation();
+  $('#quickVaultMenu').classList.toggle('show');
+};
+document.addEventListener('click',e=>{
+  if(!e.target.closest('.topMid')) closeQuickMenu();
+  if(!e.target.closest('.searchWrap')) tagDrop.classList.remove('show');
+});
+
+function switchToVaultKey(newKey, announceName){
+  // Save current vault draft & clear cross-vault reply context
+  if(activeVaultKey) drafts[activeVaultKey]=$('#input').value;
+  cancelReply();
+  syncUrlKey(newKey);
+  $('#input').value=drafts[newKey]||'';
+  $('#input').dispatchEvent(new Event('input'));
+  view={filter:'',date:'',tag:'',q:'',refby:'',limit:100};
+  $('#search').value='';
+  openMonths.clear();
+  syncNav();
+  if(announceName) toast('已切换到：'+announceName);
+  load();
+}
+function quickSwitchVault(key, isMissing){
+  closeQuickMenu();
+  if(isMissing){ openVaultModal(); return; }
+  if(key===activeVaultKey) return;
+  const found=(stateData && stateData.vaults || []).find(v=>v.key===key);
+  switchToVaultKey(key, found?found.name:'');
+}
+function openVaultNewTab(key){
+  closeQuickMenu();
+  window.open('/?v='+encodeURIComponent(key), '_blank');
+}
 
 function renderText(m){
   const lines=m.text.split('\n');
@@ -428,38 +525,39 @@ function fmtTime(ts){
 function updateSyncIndicator(st){
   const dot=$('#syncDot'), lbl=$('#syncBtnLabel');
   dot.className='syncDot';
-  if(!st.vault.syncEnabled){
-    lbl.textContent='同步';
-    return;
-  }
+  if(!st.vault.syncEnabled){ lbl.textContent='同步'; return; }
   const ss=st.syncStatus||{state:'idle'};
-  if(ss.state==='syncing'){
-    dot.classList.add('syncing'); lbl.textContent='同步中…';
-  }else if(ss.state==='error'){
-    dot.classList.add('error'); lbl.textContent='同步异常';
-  }else if(ss.state==='ok' && ss.lastSyncAt){
-    dot.classList.add('ok'); lbl.textContent='已同步 '+fmtTime(ss.lastSyncAt);
-  }else{
-    dot.classList.add('ok'); lbl.textContent='同步';
-  }
+  if(ss.state==='syncing'){ dot.classList.add('syncing'); lbl.textContent='同步中…'; }
+  else if(ss.state==='error'){ dot.classList.add('error'); lbl.textContent='同步异常'; }
+  else if(ss.state==='ok' && ss.lastSyncAt){ dot.classList.add('ok'); lbl.textContent='已同步 '+fmtTime(ss.lastSyncAt); }
+  else{ dot.classList.add('ok'); lbl.textContent='同步'; }
 }
 
 async function load(keepScroll){
   const p=new URLSearchParams();
   Object.entries(view).forEach(([k,v])=>{ if(v!==''&&v!=null) p.set(k,v); });
-  const res=await fetch('/api/state?'+p);
+  const res=await fetch(apiUrl('/api/state?'+p));
   const st=await res.json();
   if(st.error){ toast(st.error); return; }
+  if(st.vaultFallback){
+    toast('原库已被移除，已自动切换至：'+st.vault.name);
+    cancelReply();
+  }
+  syncUrlKey(st.vault.key);
   stateData=st;
   today=st.today;
   allTags=st.tags||[];
 
-  $('#vaultName').textContent=st.vault.name||'Plainote';
+  const vname=st.vault.name||'Plainote';
+  document.title=vname+' · Plainote';
+  $('#vaultName').textContent=vname;
+  $('#topVaultName').textContent=vname;
   $('#vaultPath').textContent=st.vault.path||'';
   $('#roBadge').style.display=st.vault.readOnly?'inline-block':'none';
   $('#send').disabled=!!st.vault.readOnly;
   $('#input').placeholder=st.vault.readOnly?'当前库为只读模式':'写点什么… 支持 #标签';
   updateSyncIndicator(st);
+  renderQuickVaultMenu(st.vaults||[], st.platform);
 
   const banner=$('#banner');
   if(st.vault.duplicateCopy){
@@ -548,8 +646,8 @@ function toggleMonth(ym){
 function loadMore(){ view.limit+=100; load('more'); }
 function syncNav(){
   document.querySelectorAll('#filters button').forEach(b=>b.classList.toggle('on', b.dataset.f===view.filter && !view.date && !view.tag && !view.refby));
-  $('#viewTitle').textContent=(view.refby?'引用了这条的笔记':'')||view.date||(view.tag?'#'+view.tag:'')
-    ||(view.filter==='trash'?'回收站':'全部笔记');
+  $('#viewSub').textContent=(view.refby?'引用了这条的笔记':'')||view.date||(view.tag?'#'+view.tag:'')
+    ||(view.q?'搜索：'+view.q:'')||(view.filter==='trash'?'回收站':'全部笔记');
 }
 document.querySelectorAll('#filters button').forEach(b=>b.onclick=()=>{
   view={filter:b.dataset.f,date:'',tag:'',q:view.q,refby:'',limit:100};
@@ -589,17 +687,17 @@ function cancelReply(){ replyTo=null; $('#replyChip').classList.remove('show'); 
 $('#replyCancel').onclick=cancelReply;
 
 async function flip(id){
-  const r=await (await fetch('/api/messages/'+id+'/flip',{method:'POST',body:'{}'})).json();
+  const r=await (await fetch(apiUrl('/api/messages/'+id+'/flip'),{method:'POST',body:'{}'})).json();
   if(r.error){ toast(r.error); return; }
   load('stay');
 }
 async function act(id,action){
-  const r=await (await fetch('/api/messages/'+id+'/'+action,{method:'POST',body:'{}'})).json();
+  const r=await (await fetch(apiUrl('/api/messages/'+id+'/'+action),{method:'POST',body:'{}'})).json();
   if(r.error){ toast(r.error); return; }
   toast(action==='trash'?'已移入回收站':'已恢复');
   load('stay');
 }
-async function toggleTodo(id){ await fetch('/api/messages/'+id+'/toggle-todo',{method:'POST',body:'{}'}); load('stay'); }
+async function toggleTodo(id){ await fetch(apiUrl('/api/messages/'+id+'/toggle-todo'),{method:'POST',body:'{}'}); load('stay'); }
 function copyMsg(id){
   const m=window._msgs[id]; if(!m) return;
   if(window.PlainoteNative && window.PlainoteNative.copyText){
@@ -614,7 +712,7 @@ function editMsg(id){
     +'<div style="margin-top:6px;display:flex;gap:8px"><button class="pill primary" id="saveEdit">保存</button><button class="pill" onclick="load(\'stay\')">取消</button></div>';
   const ta=box.querySelector('textarea'); ta.focus();
   box.querySelector('#saveEdit').onclick=async()=>{
-    const r=await (await fetch('/api/messages/'+id+'/edit',{method:'POST',body:JSON.stringify({text:ta.value})})).json();
+    const r=await (await fetch(apiUrl('/api/messages/'+id+'/edit'),{method:'POST',body:JSON.stringify({text:ta.value})})).json();
     if(r.error){ toast(r.error); return; }
     toast('已保存'); load('stay');
   };
@@ -640,9 +738,10 @@ input.addEventListener('keydown',e=>{
 async function send(){
   const text=input.value.trim(); if(!text) return;
   input.value=''; input.dispatchEvent(new Event('input'));
+  if(activeVaultKey) drafts[activeVaultKey]='';
   const payload={text}; if(replyTo) payload.refId=replyTo.id;
   cancelReply();
-  const r=await (await fetch('/api/messages',{method:'POST',body:JSON.stringify(payload)})).json();
+  const r=await (await fetch(apiUrl('/api/messages'),{method:'POST',body:JSON.stringify(payload)})).json();
   if(r.error){ toast(r.error); input.value=text; return; }
   view={filter:'',date:'',tag:'',q:'',refby:'',limit:100};
   $('#search').value=''; syncNav(); load();
@@ -666,31 +765,32 @@ searchEl.addEventListener('input',e=>{
   searchTimer=setTimeout(()=>{ view.tag=''; view.date=''; view.refby=''; view.q=val.trim(); syncNav(); load(); },220);
 });
 searchEl.addEventListener('focus',()=>{ if(searchEl.value.startsWith('#')) renderTagDrop(searchEl.value.slice(1).trim()); });
-document.addEventListener('click',e=>{ if(!e.target.closest('.searchWrap')) tagDrop.classList.remove('show'); });
 addEventListener('keydown',e=>{
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){ e.preventDefault(); searchEl.focus(); }
-  if(e.key==='Escape'){ $('#syncModal').classList.remove('open'); $('#vaultModal').classList.remove('open'); tagDrop.classList.remove('show'); }
+  if(e.key==='Escape'){ $('#syncModal').classList.remove('open'); $('#vaultModal').classList.remove('open'); tagDrop.classList.remove('show'); closeQuickMenu(); }
 });
 
 /* Vault Manager */
 async function openVaultModal(){
   armedDeletePath=null;
-  const r=await (await fetch('/api/vaults')).json();
+  const r=await (await fetch(apiUrl('/api/vaults'))).json();
   const list=r.vaults||[];
+  const isMobile=(stateData && stateData.platform==='android');
   $('#vaultList').innerHTML=list.map(v=>{
     const badges=[];
-    if(v.current) badges.push('<span class="badge b-added">当前</span>');
+    if(v.key===activeVaultKey) badges.push('<span class="badge b-added">当前</span>');
     if(v.missing) badges.push('<span class="badge b-conflict">路径失效</span>');
     if(v.readOnly) badges.push('<span class="badge b-skipped">只读</span>');
     if(v.duplicateCopy) badges.push('<span class="badge b-conflict">同库副本</span>');
     const delArmed=(armedDeletePath===v.path);
     const ep=esc(v.path.replace(/\\/g,'\\\\'));
-    return '<div class="vItem'+(v.current?' cur':'')+'">'
+    return '<div class="vItem'+(v.key===activeVaultKey?' cur':'')+'">'
       +'<div class="vItemTop"><span class="vItemName">'+esc(v.name)+'</span>'+badges.join('')
       +'<span style="color:var(--muted);font-size:12px;margin-left:auto">'+(v.missing?'-':v.count+' 条笔记')+'</span></div>'
       +'<div class="vItemPath">'+esc(v.path)+'</div>'
       +'<div class="btnRow">'
-      +(!v.current && !v.missing?'<button class="pill primary" onclick="switchVault(\''+ep+'\')">切换</button>':'')
+      +(v.key!==activeVaultKey && !v.missing?'<button class="pill primary" onclick="switchVaultByKey(\''+esc(v.key)+'\',\''+esc(v.name)+'\')">切换</button>':'')
+      +(!isMobile && !v.missing?'<button class="pill" onclick="openVaultNewTab(\''+esc(v.key)+'\')">↗ 新标签打开</button>':'')
       +(v.missing?'<button class="pill primary" onclick="relocateVault(\''+ep+'\')">重新定位</button>':'')
       +(v.duplicateCopy?'<button class="pill" onclick="forkVault(\''+ep+'\')">另存为新库</button>':'')
       +(list.length>1?'<button class="pill" onclick="removeVault(\''+ep+'\')">移除</button>':'')
@@ -703,6 +803,11 @@ async function openVaultModal(){
 $('#vaultMgrBtn').onclick=()=>{ closeDrawer(); openVaultModal(); };
 $('#vaultClose').onclick=()=>$('#vaultModal').classList.remove('open');
 $('#vaultModal').addEventListener('click',e=>{ if(e.target.id==='vaultModal') $('#vaultModal').classList.remove('open'); });
+
+function switchVaultByKey(key, name){
+  $('#vaultModal').classList.remove('open');
+  switchToVaultKey(key, name);
+}
 
 async function pickDirectory(targetInputId, title){
   if(window.PlainoteNative && window.PlainoteNative.pickDirectory){
@@ -723,8 +828,7 @@ $('#createVaultBtn').onclick=async()=>{
   const r=await (await fetch('/api/vaults/create',{method:'POST',body:JSON.stringify({name,parentDir})})).json();
   if(r.error){ toast(r.error); return; }
   $('#newVaultName').value=''; $('#vaultModal').classList.remove('open');
-  view={filter:'',date:'',tag:'',q:'',refby:'',limit:100}; openMonths.clear(); syncNav();
-  toast('已创建并切换到：'+r.name); load();
+  switchToVaultKey(r.key, r.name);
 };
 $('#openVaultBtn').onclick=async()=>{
   const path=$('#openVaultPath').value.trim();
@@ -732,8 +836,7 @@ $('#openVaultBtn').onclick=async()=>{
   const r=await (await fetch('/api/vaults/open',{method:'POST',body:JSON.stringify({path})})).json();
   if(r.error){ toast(r.error); return; }
   $('#openVaultPath').value=''; $('#vaultModal').classList.remove('open');
-  view={filter:'',date:'',tag:'',q:'',refby:'',limit:100}; openMonths.clear(); syncNav();
-  toast('已打开库：'+r.name); load();
+  switchToVaultKey(r.key, r.name);
 };
 $('#importZipVaultBtn').onclick=()=>$('#importZipVaultFile').click();
 $('#importZipVaultFile').addEventListener('change',async e=>{
@@ -744,23 +847,16 @@ $('#importZipVaultFile').addEventListener('change',async e=>{
   const r=await (await fetch('/api/vaults/import-zip',{method:'POST',body:fd})).json();
   if(r.error){ toast(r.error); return; }
   $('#vaultModal').classList.remove('open');
-  view={filter:'',date:'',tag:'',q:'',refby:'',limit:100}; openMonths.clear(); syncNav();
-  toast('已导入为新库：'+r.name+'（'+r.report.added+' 条）'); load();
+  switchToVaultKey(r.key, r.name);
+  toast('已导入为新库：'+r.name+'（'+r.report.added+' 条）');
 });
 
-async function switchVault(path){
-  const r=await (await fetch('/api/vaults/switch',{method:'POST',body:JSON.stringify({path})})).json();
-  if(r.error){ toast(r.error); return; }
-  $('#vaultModal').classList.remove('open');
-  view={filter:'',date:'',tag:'',q:'',refby:'',limit:100}; openMonths.clear(); syncNav();
-  toast('已切换到：'+r.name); load();
-}
 async function forkVault(path){
   const name=prompt('输入新库名称（将签发独立 vaultId）：');
   if(name===null) return;
   const r=await (await fetch('/api/vaults/fork',{method:'POST',body:JSON.stringify({path,name})})).json();
   if(r.error){ toast(r.error); return; }
-  toast('已另存为独立新库'); openVaultModal(); load();
+  toast('已另存为独立新库'); openVaultModal(); load('stay');
 }
 async function relocateVault(oldPath){
   let newPath='';
@@ -768,7 +864,7 @@ async function relocateVault(oldPath){
     window._pickCallback=async(p)=>{
       if(!p) return;
       const r=await (await fetch('/api/vaults/relocate',{method:'POST',body:JSON.stringify({oldPath,newPath:p})})).json();
-      if(r.error) toast(r.error); else { toast('已重新定位'); openVaultModal(); load(); }
+      if(r.error) toast(r.error); else { toast('已重新定位'); switchToVaultKey(r.key,''); openVaultModal(); }
     };
     window.PlainoteNative.pickDirectory('选择移动后的库文件夹');
     return;
@@ -778,7 +874,7 @@ async function relocateVault(oldPath){
   if(!newPath) return;
   const r=await (await fetch('/api/vaults/relocate',{method:'POST',body:JSON.stringify({oldPath,newPath})})).json();
   if(r.error){ toast(r.error); return; }
-  toast('已重新定位'); openVaultModal(); load();
+  toast('已重新定位'); switchToVaultKey(r.key,''); openVaultModal();
 }
 async function removeVault(path){
   const r=await (await fetch('/api/vaults/remove',{method:'POST',body:JSON.stringify({path})})).json();
@@ -802,7 +898,7 @@ document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{
 });
 
 async function openSyncModal(){
-  const r=await (await fetch('/api/sync/config')).json();
+  const r=await (await fetch(apiUrl('/api/sync/config'))).json();
   if(!r.error){
     const c=r.config||{};
     $('#wdUrl').value=c.webdavUrl||'';
@@ -855,7 +951,7 @@ function readWebDAVForm(){
   };
 }
 async function saveWebDAVConfig(silent){
-  const r=await (await fetch('/api/sync/config',{method:'POST',body:JSON.stringify(readWebDAVForm())})).json();
+  const r=await (await fetch(apiUrl('/api/sync/config'),{method:'POST',body:JSON.stringify(readWebDAVForm())})).json();
   if(r.error){ toast(r.error); return false; }
   $('#wdPass').value='';
   $('#pwdSavedHint').textContent=r.hasPassword?'（本机已保存）':'（未设置）';
@@ -867,7 +963,7 @@ $('#wdSaveBtn').onclick=()=>saveWebDAVConfig(false);
 
 $('#wdTestBtn').onclick=async()=>{
   $('#syncOut').innerHTML='<div class="syncBox">正在测试 WebDAV 连接…</div>';
-  const r=await (await fetch('/api/sync/test',{method:'POST',body:JSON.stringify(readWebDAVForm())})).json();
+  const r=await (await fetch(apiUrl('/api/sync/test'),{method:'POST',body:JSON.stringify(readWebDAVForm())})).json();
   if(r.error){
     $('#syncOut').innerHTML='<div class="syncBox warn">连接失败：'+esc(r.error)+'</div>';
     return;
@@ -878,7 +974,7 @@ $('#wdTestBtn').onclick=async()=>{
 $('#wdPreviewBtn').onclick=async()=>{
   if(!await saveWebDAVConfig(true)) return;
   $('#syncOut').innerHTML='<div class="syncBox">正在读取远端清单并计算差异…</div>';
-  const r=await (await fetch('/api/sync/preview',{method:'POST',body:JSON.stringify(readWebDAVForm())})).json();
+  const r=await (await fetch(apiUrl('/api/sync/preview'),{method:'POST',body:JSON.stringify(readWebDAVForm())})).json();
   if(r.error){
     $('#syncOut').innerHTML='<div class="syncBox warn">预览失败：'+esc(r.error)+'</div>';
     return;
@@ -899,7 +995,7 @@ $('#wdPreviewBtn').onclick=async()=>{
 async function runSync(mode, forceVaultMismatch){
   if(!await saveWebDAVConfig(true)) return;
   $('#syncOut').innerHTML='<div class="syncBox">正在同步，请稍候…</div>';
-  const r=await (await fetch('/api/sync/run',{method:'POST',body:JSON.stringify({mode:mode||'merge',forceVaultMismatch:!!forceVaultMismatch})})).json();
+  const r=await (await fetch(apiUrl('/api/sync/run'),{method:'POST',body:JSON.stringify({mode:mode||'merge',forceVaultMismatch:!!forceVaultMismatch})})).json();
   if(r.error){
     $('#syncOut').innerHTML='<div class="syncBox warn">同步失败：'+esc(r.error)+'</div>';
     load('stay');
@@ -916,17 +1012,18 @@ $('#wdSyncBtn').onclick=()=>runSync('merge',false);
 
 /* Manual Zip Lab */
 $('#exportBtn').onclick=()=>{
+  const u=apiUrl('/api/export');
   if(window.PlainoteNative && window.PlainoteNative.exportZip){
-    window.PlainoteNative.exportZip('/api/export');
+    window.PlainoteNative.exportZip(u);
   }else{
-    location.href='/api/export'; toast('备份 zip 已开始下载');
+    location.href=u; toast('备份 zip 已开始下载');
   }
 };
 $('#importBtn').onclick=()=>$('#importFile').click();
 $('#importFile').addEventListener('change',async e=>{
   const f=e.target.files[0]; if(!f) return; e.target.value='';
   const fd=new FormData(); fd.append('file',f);
-  const r=await (await fetch('/api/import',{method:'POST',body:fd})).json();
+  const r=await (await fetch(apiUrl('/api/import'),{method:'POST',body:fd})).json();
   if(r.error){ toast(r.error); return; }
   $('#labOut').innerHTML='<p>导入合并完成：<b>新增 '+r.added+'</b> 条，更新 '+r.updated+' 条，跳过相同 '+r.skipped+' 条，<b>冲突 '+r.conflicts+'</b> 条（本地保留，副本在 conflicts/），忽略其他文件 '+r.ignored+' 个。</p>'
     +(r.items||[]).filter(i=>i.action!=='skipped').map(itemHtml).join('');
@@ -940,7 +1037,7 @@ function itemHtml(i){
   return h+'</div>';
 }
 $('#simBtn').onclick=async()=>{
-  const r=await (await fetch('/api/simulate',{method:'POST',body:'{}'})).json();
+  const r=await (await fetch(apiUrl('/api/simulate'),{method:'POST',body:'{}'})).json();
   if(r.error){ toast(r.error); return; }
   const c={added:0,skipped:0,conflict:0};
   (r.items||[]).forEach(i=>c[i.action]=(c[i.action]||0)+1);
@@ -948,16 +1045,18 @@ $('#simBtn').onclick=async()=>{
     +(r.items||[]).filter(i=>i.action!=='skipped').map(itemHtml).join('');
 };
 $('#rawBtn').onclick=async()=>{
-  const t=await (await fetch('/api/raw')).text();
+  const t=await (await fetch(apiUrl('/api/raw'))).text();
   $('#labOut').innerHTML='<p>今日 Markdown 原文：</p><pre class="rawPre">'+esc(t||'(今天还没有笔记)')+'</pre>';
 };
 
-/* Android native share hook */
+/* Android native share hook (targets currently viewed vault) */
 window.plainoteReceiveShare=async function(text){
   text=(text||'').trim(); if(!text) return;
-  const r=await (await fetch('/api/messages',{method:'POST',body:JSON.stringify({text})})).json();
+  const r=await (await fetch(apiUrl('/api/messages'),{method:'POST',body:JSON.stringify({text})})).json();
   if(r.error){ toast('接收分享失败：'+r.error); return; }
-  toast('已接收分享并记入今天'); load();
+  view={filter:'',date:'',tag:'',q:'',refby:'',limit:100};
+  $('#search').value=''; syncNav();
+  toast('已接收分享并记入当前库'); load();
 };
 window.plainoteOnDirPicked=function(path){
   if(window._pickCallback){ const cb=window._pickCallback; window._pickCallback=null; cb(path); }
@@ -966,7 +1065,11 @@ window.plainoteOnDirPicked=function(path){
 function connectSSE(){
   try{
     const es=new EventSource('/api/events');
-    es.addEventListener('reload',()=>{
+    es.addEventListener('reload',e=>{
+      try{
+        const ev=JSON.parse(e.data);
+        if(ev.v!=='*' && ev.v!==activeVaultKey) return;
+      }catch(_){}
       if(!document.querySelector('#stream textarea')) load('stay');
     });
     es.onerror=()=>{ es.close(); setTimeout(connectSSE, 3000); };

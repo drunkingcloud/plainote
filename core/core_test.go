@@ -173,7 +173,7 @@ func TestMultiVaultManagerAndZipIdempotence(t *testing.T) {
 		t.Fatal(err)
 	}
 	foundDup := false
-	for _, s := range mgr.ListVaults() {
+	for _, s := range mgr.ListVaults("") {
 		if strings.EqualFold(s.Path, dupDir) && s.DuplicateCopy {
 			foundDup = true
 		}
@@ -186,5 +186,46 @@ func TestMultiVaultManagerAndZipIdempotence(t *testing.T) {
 	}
 	if purged := v2.PurgeExpiredTrash(time.Now()); purged != 0 {
 		t.Fatalf("unexpected purge: %d", purged)
+	}
+}
+
+func TestMultiVaultConcurrentRoutingAndFallback(t *testing.T) {
+	root := t.TempDir()
+	mgr, err := NewVaultManager(filepath.Join(root, "appdata"), filepath.Join(root, "库A"), "win")
+	if err != nil {
+		t.Fatal(err)
+	}
+	vA := mgr.Current()
+	vB, err := mgr.CreateVault(root, "库B")
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyA := VaultKey(vA.Dir)
+	keyB := VaultKey(vB.Dir)
+	if keyA == keyB {
+		t.Fatalf("expected distinct vault keys")
+	}
+
+	// Resolve both vaults concurrently via their keys
+	rA, fbA := mgr.Resolve(keyA)
+	rB, fbB := mgr.Resolve(keyB)
+	if fbA || fbB || rA.Dir != vA.Dir || rB.Dir != vB.Dir {
+		t.Fatalf("concurrent resolve failed: A=%v(%v) B=%v(%v)", rA.Dir, fbA, rB.Dir, fbB)
+	}
+
+	// Writes stay strictly isolated
+	_, _ = rA.AppendMessage("2026-12-29", "只在库A", "", 1700000001000)
+	_, _ = rB.AppendMessage("2026-12-29", "只在库B", "", 1700000002000)
+	if rA.MessageCount() == 0 || rB.MessageCount() != 1 {
+		t.Fatalf("unexpected counts: A=%d B=%d", rA.MessageCount(), rB.MessageCount())
+	}
+
+	// Removing vault B releases it and Resolve(keyB) gracefully falls back
+	if err := mgr.RemoveVault(vB.Dir); err != nil {
+		t.Fatal(err)
+	}
+	fbVault, fbUsed := mgr.Resolve(keyB)
+	if !fbUsed || fbVault.Dir != vA.Dir {
+		t.Fatalf("expected graceful fallback to A, got dir=%s fb=%v", fbVault.Dir, fbUsed)
 	}
 }
