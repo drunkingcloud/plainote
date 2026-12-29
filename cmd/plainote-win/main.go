@@ -1,0 +1,149 @@
+package main
+
+import (
+	"flag"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+	"time"
+
+	"plainote/core"
+)
+
+func openBrowser(url string) {
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "windows":
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
+	case "darwin":
+		cmd = exec.Command("open", url)
+	default:
+		cmd = exec.Command("xdg-open", url)
+	}
+	_ = cmd.Start()
+}
+
+func pickDirNative(title string) (string, error) {
+	if runtime.GOOS != "windows" {
+		return "", fmt.Errorf("当前系统不支持原生目录弹窗，请手动输入路径")
+	}
+	safeTitle := strings.ReplaceAll(title, "'", "''")
+	script := fmt.Sprintf(`Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.FolderBrowserDialog; $f.Description = '%s'; $f.ShowNewFolderButton = $true; if ($f.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $f.SelectedPath }`, safeTitle)
+	cmd := exec.Command("powershell", "-NoProfile", "-STA", "-Command", script)
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("打开文件夹选择器失败：%v", err)
+	}
+	path := strings.TrimSpace(string(out))
+	if path == "" {
+		return "", fmt.Errorf("已取消选择")
+	}
+	return path, nil
+}
+
+func checkExistingInstance(instanceFile string) (string, bool) {
+	b, err := os.ReadFile(instanceFile)
+	if err != nil {
+		return "", false
+	}
+	u := strings.TrimSpace(string(b))
+	if u == "" {
+		return "", false
+	}
+	client := &http.Client{Timeout: 600 * time.Millisecond}
+	resp, err := client.Get(u + "/api/health")
+	if err != nil {
+		return "", false
+	}
+	_ = resp.Body.Close()
+	return u, resp.StatusCode == 200
+}
+
+func main() {
+	vaultFlag := flag.String("vault", "", "可选：直接打开指定笔记库文件夹路径")
+	dataDirFlag := flag.String("data-dir", "", "可选：全局配置目录（默认 %APPDATA%/Plainote）")
+	noOpen := flag.Bool("no-open", false, "不自动打开浏览器")
+	flag.Parse()
+
+	dataDir := *dataDirFlag
+	if dataDir == "" {
+		if cfg, err := os.UserConfigDir(); err == nil && cfg != "" {
+			dataDir = filepath.Join(cfg, "Plainote")
+		} else {
+			exe, _ := os.Executable()
+			dataDir = filepath.Join(filepath.Dir(exe), ".plainote-app")
+		}
+	}
+	_ = os.MkdirAll(dataDir, 0755)
+
+	instanceFile := filepath.Join(dataDir, "instance.url")
+	if *vaultFlag == "" {
+		if existingURL, ok := checkExistingInstance(instanceFile); ok {
+			fmt.Println("检测到 Plainote 已在运行，直接打开界面：", existingURL)
+			if !*noOpen {
+				openBrowser(existingURL)
+			}
+			return
+		}
+	}
+
+	exe, _ := os.Executable()
+	defaultParent := filepath.Dir(exe)
+	defaultVault := *vaultFlag
+	if defaultVault == "" {
+		defaultVault = filepath.Join(defaultParent, "我的想法")
+	}
+
+	mgr, err := core.NewVaultManager(dataDir, defaultVault, "win")
+	if err != nil {
+		fmt.Println("初始化库失败：", err)
+		os.Exit(1)
+	}
+	if *vaultFlag != "" {
+		if _, err := mgr.OpenVault(*vaultFlag); err != nil {
+			fmt.Println("打开指定库失败：", err)
+			os.Exit(1)
+		}
+	}
+
+	srv := core.NewServer(mgr, core.ServerOptions{
+		Platform:   runtime.GOOS,
+		DirPicker:  pickDirNative,
+		DefaultDir: defaultParent,
+	})
+	defer srv.Close()
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		fmt.Println("启动本地服务失败：", err)
+		os.Exit(1)
+	}
+	url := "http://" + ln.Addr().String()
+	_ = os.WriteFile(instanceFile, []byte(url), 0644)
+	defer os.Remove(instanceFile)
+
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-sigCh
+		_ = os.Remove(instanceFile)
+		os.Exit(0)
+	}()
+
+	fmt.Println("Plainote 已启动")
+	fmt.Println("  界面地址：", url)
+	fmt.Println("  当前库：", mgr.Current().Meta.Name, "->", mgr.Current().Dir)
+	fmt.Println("  全局配置：", dataDir)
+	fmt.Println("  关闭此窗口即可退出。所有笔记都是纯文本 Markdown 文件。")
+	if !*noOpen {
+		openBrowser(url)
+	}
+	_ = http.Serve(ln, srv.Handler())
+}

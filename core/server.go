@@ -1,0 +1,939 @@
+package core
+
+import (
+	"context"
+	_ "embed"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+//go:embed ui.html
+var uiHTML []byte
+
+//go:embed favicon.png
+var faviconPNG []byte
+
+type ServerOptions struct {
+	Platform   string // "windows", "android", "linux"
+	DirPicker  func(title string) (string, error)
+	DefaultDir string
+}
+
+type SyncStatus struct {
+	State       string `json:"state"` // idle / syncing / ok / error
+	LastSyncAt  int64  `json:"lastSyncAt,omitempty"`
+	LastSummary string `json:"lastSummary,omitempty"`
+	LastError   string `json:"lastError,omitempty"`
+}
+
+type Server struct {
+	Mgr     *VaultManager
+	Secrets *SecretStore
+	Opts    ServerOptions
+
+	subMu sync.Mutex
+	subs  map[chan uint64]struct{}
+	stop  chan struct{}
+
+	syncMu    sync.Mutex
+	syncState map[string]SyncStatus // vaultID -> status
+	syncTimer *time.Timer
+	syncBusy  bool
+}
+
+func NewServer(mgr *VaultManager, opts ServerOptions) *Server {
+	s := &Server{
+		Mgr:       mgr,
+		Secrets:   NewSecretStore(mgr.DataDir),
+		Opts:      opts,
+		subs:      map[chan uint64]struct{}{},
+		stop:      make(chan struct{}),
+		syncState: map[string]SyncStatus{},
+	}
+	go s.watchLoop()
+	return s
+}
+
+func (s *Server) Close() {
+	select {
+	case <-s.stop:
+	default:
+		close(s.stop)
+	}
+}
+
+func (s *Server) watchLoop() {
+	ticker := time.NewTicker(1500 * time.Millisecond)
+	defer ticker.Stop()
+	var lastRev uint64
+	for {
+		select {
+		case <-s.stop:
+			return
+		case <-ticker.C:
+			v := s.Mgr.Current()
+			if v == nil {
+				continue
+			}
+			changed := v.Refresh()
+			if !v.ReadOnly {
+				if merged := v.MergeExternalConflictFiles(); merged > 0 {
+					changed = true
+				}
+			}
+			rev := v.Rev()
+			if changed || rev != lastRev {
+				lastRev = rev
+				s.broadcast(rev)
+			}
+		}
+	}
+}
+
+func (s *Server) broadcast(rev uint64) {
+	s.subMu.Lock()
+	defer s.subMu.Unlock()
+	for ch := range s.subs {
+		select {
+		case ch <- rev:
+		default:
+		}
+	}
+}
+
+func (s *Server) getSyncStatus(vaultID string) SyncStatus {
+	s.syncMu.Lock()
+	defer s.syncMu.Unlock()
+	st, ok := s.syncState[vaultID]
+	if !ok {
+		return SyncStatus{State: "idle"}
+	}
+	return st
+}
+
+func (s *Server) setSyncStatus(vaultID string, st SyncStatus) {
+	s.syncMu.Lock()
+	s.syncState[vaultID] = st
+	s.syncMu.Unlock()
+	if v := s.Mgr.Current(); v != nil {
+		s.broadcast(v.Rev())
+	}
+}
+
+func (s *Server) scheduleAutoSync() {
+	v := s.Mgr.Current()
+	if v == nil || v.ReadOnly {
+		return
+	}
+	cfg := v.GetConfig()
+	if cfg.SyncProvider != "webdav" || !cfg.AutoSync || cfg.WebDAVURL == "" {
+		return
+	}
+	delay := time.Duration(cfg.SyncDelaySec) * time.Second
+	if delay < 2*time.Second {
+		delay = 15 * time.Second
+	}
+	s.syncMu.Lock()
+	if s.syncTimer != nil {
+		s.syncTimer.Stop()
+	}
+	vaultID := v.Meta.VaultID
+	s.syncTimer = time.AfterFunc(delay, func() {
+		cur := s.Mgr.Current()
+		if cur == nil || cur.Meta.VaultID != vaultID {
+			return
+		}
+		_, _ = s.runSyncForVault(context.Background(), cur, SyncOptions{
+			Mode:        "merge",
+			SnapshotDir: filepath.Join(s.Mgr.DataDir, "snapshots"),
+		})
+	})
+	s.syncMu.Unlock()
+}
+
+func (s *Server) buildTransport(v *Vault, overrideURL, overridePath, overrideUser, overridePass string) (Transport, error) {
+	cfg := v.GetConfig()
+	u := strings.TrimSpace(overrideURL)
+	if u == "" {
+		u = cfg.WebDAVURL
+	}
+	rp := strings.TrimSpace(overridePath)
+	if rp == "" {
+		rp = cfg.RemotePath
+	}
+	if rp == "" {
+		rp = "/Plainote/" + v.Meta.Name
+	}
+	usr := strings.TrimSpace(overrideUser)
+	if usr == "" {
+		usr = cfg.WebDAVUser
+	}
+	pwd := overridePass
+	if pwd == "" {
+		pwd = s.Secrets.Get(v.Meta.VaultID).WebDAVPassword
+	}
+	return NewWebDAVTransport(u, rp, usr, pwd)
+}
+
+func (s *Server) runSyncForVault(ctx context.Context, v *Vault, opts SyncOptions) (*SyncResult, error) {
+	s.syncMu.Lock()
+	if s.syncBusy {
+		s.syncMu.Unlock()
+		return nil, fmt.Errorf("同步正在进行中，请稍候")
+	}
+	s.syncBusy = true
+	s.syncState[v.Meta.VaultID] = SyncStatus{State: "syncing", LastSummary: "正在同步…"}
+	s.syncMu.Unlock()
+	s.broadcast(v.Rev())
+
+	defer func() {
+		s.syncMu.Lock()
+		s.syncBusy = false
+		s.syncMu.Unlock()
+	}()
+
+	tr, err := s.buildTransport(v, "", "", "", "")
+	if err != nil {
+		s.setSyncStatus(v.Meta.VaultID, SyncStatus{State: "error", LastError: err.Error()})
+		return nil, err
+	}
+	engine := NewSyncEngine(v, tr)
+	res, err := engine.Sync(ctx, opts)
+	if err != nil {
+		s.setSyncStatus(v.Meta.VaultID, SyncStatus{State: "error", LastError: err.Error()})
+		return nil, err
+	}
+	s.setSyncStatus(v.Meta.VaultID, SyncStatus{
+		State:       "ok",
+		LastSyncAt:  res.SyncedAt,
+		LastSummary: res.Summary,
+	})
+	return res, nil
+}
+
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write(uiHTML)
+	})
+	serveFavicon := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+		_, _ = w.Write(faviconPNG)
+	}
+	mux.HandleFunc("/favicon.png", serveFavicon)
+	mux.HandleFunc("/favicon.ico", serveFavicon)
+	mux.HandleFunc("/api/health", func(w http.ResponseWriter, r *http.Request) {
+		jsonOut(w, 200, map[string]any{"ok": true, "app": "Plainote", "platform": s.Opts.Platform})
+	})
+	mux.HandleFunc("/api/events", s.events)
+	mux.HandleFunc("/api/state", s.state)
+	mux.HandleFunc("/api/messages", s.postMessage)
+	mux.HandleFunc("/api/messages/", s.messageAction)
+	mux.HandleFunc("/api/vaults", s.listVaults)
+	mux.HandleFunc("/api/vaults/create", s.createVault)
+	mux.HandleFunc("/api/vaults/open", s.openVault)
+	mux.HandleFunc("/api/vaults/switch", s.switchVault)
+	mux.HandleFunc("/api/vaults/fork", s.forkVault)
+	mux.HandleFunc("/api/vaults/relocate", s.relocateVault)
+	mux.HandleFunc("/api/vaults/remove", s.removeVault)
+	mux.HandleFunc("/api/vaults/delete", s.deleteVault)
+	mux.HandleFunc("/api/vaults/import-zip", s.importZipVault)
+	mux.HandleFunc("/api/pick-dir", s.pickDir)
+	mux.HandleFunc("/api/sync/config", s.syncConfig)
+	mux.HandleFunc("/api/sync/test", s.syncTest)
+	mux.HandleFunc("/api/sync/preview", s.syncPreview)
+	mux.HandleFunc("/api/sync/run", s.syncRun)
+	mux.HandleFunc("/api/export", s.exportZip)
+	mux.HandleFunc("/api/import", s.importZip)
+	mux.HandleFunc("/api/simulate", s.simulate)
+	mux.HandleFunc("/api/raw", s.raw)
+	return mux
+}
+
+func jsonOut(w http.ResponseWriter, code int, data any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(data)
+}
+
+func (s *Server) events(w http.ResponseWriter, r *http.Request) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+
+	ch := make(chan uint64, 4)
+	s.subMu.Lock()
+	s.subs[ch] = struct{}{}
+	s.subMu.Unlock()
+	defer func() {
+		s.subMu.Lock()
+		delete(s.subs, ch)
+		s.subMu.Unlock()
+	}()
+
+	_, _ = fmt.Fprintf(w, "event: ready\ndata: ok\n\n")
+	flusher.Flush()
+
+	ctx := r.Context()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.stop:
+			return
+		case rev := <-ch:
+			_, _ = fmt.Fprintf(w, "event: reload\ndata: %d\n\n", rev)
+			flusher.Flush()
+		}
+	}
+}
+
+func (s *Server) state(w http.ResponseWriter, r *http.Request) {
+	v := s.Mgr.Current()
+	if v == nil {
+		jsonOut(w, 500, map[string]string{"error": "没有打开的库"})
+		return
+	}
+	v.Refresh()
+	q := r.URL.Query()
+	all := v.AllMessages()
+	AnnotateRefs(all)
+
+	stats := map[string]int{"total": 0, "trash": 0}
+	tagCounts := map[string]int{}
+	dayCounts := map[string]int{}
+
+	for _, m := range all {
+		if m.Trashed {
+			stats["trash"]++
+			continue
+		}
+		stats["total"]++
+		dayCounts[m.Date]++
+		for _, t := range m.Tags {
+			tagCounts[t]++
+		}
+	}
+
+	filter := q.Get("filter")
+	dateFilter := q.Get("date")
+	tagFilter := q.Get("tag")
+	refBy := q.Get("refby")
+	kw := strings.ToLower(strings.TrimSpace(q.Get("q")))
+
+	if strings.HasPrefix(kw, "#") && !strings.ContainsAny(kw, " \t") && tagFilter == "" {
+		tagFilter = strings.TrimPrefix(kw, "#")
+		kw = ""
+	}
+
+	var matched []Message
+	for _, m := range all {
+		if filter == "trash" {
+			if !m.Trashed {
+				continue
+			}
+		} else {
+			if m.Trashed {
+				continue
+			}
+		}
+		if dateFilter != "" && m.Date != dateFilter {
+			continue
+		}
+		if tagFilter != "" {
+			found := false
+			for _, t := range m.Tags {
+				if strings.EqualFold(t, tagFilter) {
+					found = true
+					break
+				}
+			}
+			if !found {
+				continue
+			}
+		}
+		if refBy != "" && m.RefID != refBy {
+			continue
+		}
+		if kw != "" {
+			if !strings.Contains(strings.ToLower(BodyText(m.Text)), kw) {
+				continue
+			}
+		}
+		matched = append(matched, m)
+	}
+
+	totalMatched := len(matched)
+	limit := 100
+	if l, err := strconv.Atoi(q.Get("limit")); err == nil && l > 0 && l <= 5000 {
+		limit = l
+	}
+	if targetID := q.Get("locate"); targetID != "" {
+		for idx, m := range matched {
+			if m.ID == targetID {
+				need := totalMatched - idx + 10
+				if need > limit {
+					limit = need
+				}
+				break
+			}
+		}
+	}
+	hasMore := false
+	msgs := matched
+	if len(msgs) > limit {
+		msgs = msgs[len(msgs)-limit:]
+		hasMore = true
+	}
+	if msgs == nil {
+		msgs = []Message{}
+	}
+
+	type dayInfo struct {
+		Date  string `json:"date"`
+		Count int    `json:"count"`
+	}
+	type monthInfo struct {
+		Month string    `json:"month"`
+		Count int       `json:"count"`
+		Days  []dayInfo `json:"days"`
+	}
+	monthMap := map[string]*monthInfo{}
+	var monthKeys []string
+	allDays := v.DayList()
+	for i := len(allDays) - 1; i >= 0; i-- {
+		d := allDays[i]
+		c := dayCounts[d]
+		if c == 0 {
+			continue
+		}
+		ym := d[:7]
+		mi, ok := monthMap[ym]
+		if !ok {
+			mi = &monthInfo{Month: ym}
+			monthMap[ym] = mi
+			monthKeys = append(monthKeys, ym)
+		}
+		mi.Count += c
+		mi.Days = append(mi.Days, dayInfo{Date: d, Count: c})
+	}
+	months := make([]monthInfo, 0, len(monthKeys))
+	for _, ym := range monthKeys {
+		months = append(months, *monthMap[ym])
+	}
+
+	type tagInfo struct {
+		Name  string `json:"name"`
+		Count int    `json:"count"`
+	}
+	tags := make([]tagInfo, 0, len(tagCounts))
+	for name, c := range tagCounts {
+		tags = append(tags, tagInfo{Name: name, Count: c})
+	}
+	sort.Slice(tags, func(i, j int) bool {
+		if tags[i].Count != tags[j].Count {
+			return tags[i].Count > tags[j].Count
+		}
+		return tags[i].Name < tags[j].Name
+	})
+
+	dupCopy := false
+	for _, vs := range s.Mgr.ListVaults() {
+		if vs.Current {
+			dupCopy = vs.DuplicateCopy
+			break
+		}
+	}
+
+	cfg := v.GetConfig()
+	jsonOut(w, 200, map[string]any{
+		"vault": map[string]any{
+			"name":          v.Meta.Name,
+			"path":          v.Dir,
+			"vaultId":       v.Meta.VaultID,
+			"readOnly":      v.ReadOnly,
+			"duplicateCopy": dupCopy,
+			"syncEnabled":   cfg.SyncProvider == "webdav" && cfg.WebDAVURL != "",
+		},
+		"syncStatus":   s.getSyncStatus(v.Meta.VaultID),
+		"today":        time.Now().Format("2006-01-02"),
+		"platform":     s.Opts.Platform,
+		"canPickDir":   s.Opts.DirPicker != nil,
+		"defaultDir":   s.Opts.DefaultDir,
+		"rev":          v.Rev(),
+		"stats":        stats,
+		"months":       months,
+		"tags":         tags,
+		"messages":     msgs,
+		"totalMatched": totalMatched,
+		"hasMore":      hasMore,
+	})
+}
+
+func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		jsonOut(w, 405, map[string]string{"error": "仅支持 POST"})
+		return
+	}
+	v := s.Mgr.Current()
+	var body struct {
+		Text  string `json:"text"`
+		RefID string `json:"refId"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	msg, err := v.AppendMessage(time.Now().Format("2006-01-02"), body.Text, body.RefID, time.Now().UnixMilli())
+	if err != nil {
+		jsonOut(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
+	s.broadcast(v.Rev())
+	s.scheduleAutoSync()
+	jsonOut(w, 200, msg)
+}
+
+func (s *Server) messageAction(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		jsonOut(w, 405, map[string]string{"error": "仅支持 POST"})
+		return
+	}
+	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	if len(parts) != 4 {
+		jsonOut(w, 404, map[string]string{"error": "路径不对"})
+		return
+	}
+	id, act := parts[2], parts[3]
+	var body struct {
+		Text string `json:"text"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+
+	v := s.Mgr.Current()
+	var err error
+	switch act {
+	case "trash":
+		err = v.MutateMessage(id, func(m *Message) error {
+			if strings.Contains(m.Text, "#trash(") {
+				return nil
+			}
+			m.Text = strings.TrimRight(m.Text, " ") + " #trash(" + time.Now().Format("2006-01-02") + ")"
+			return nil
+		})
+	case "restore":
+		err = v.MutateMessage(id, func(m *Message) error {
+			m.Text = strings.TrimSpace(trashRe.ReplaceAllString(m.Text, ""))
+			return nil
+		})
+	case "toggle-todo":
+		err = v.MutateMessage(id, func(m *Message) error {
+			lines := strings.Split(m.Text, "\n")
+			inFence := false
+			var fenceChar byte
+			for _, pair := range [][2]string{{"- [ ]", "- [x]"}, {"- [x]", "- [ ]"}, {"- [X]", "- [ ]"}} {
+				inFence = false
+				for i, line := range lines {
+					trimmed := strings.TrimSpace(line)
+					if ok, ch := isFenceLine(trimmed); ok {
+						if !inFence {
+							inFence = true
+							fenceChar = ch
+						} else if ch == fenceChar {
+							inFence = false
+						}
+						continue
+					}
+					if inFence || strings.HasPrefix(trimmed, ">") {
+						continue
+					}
+					if strings.Contains(line, pair[0]) {
+						lines[i] = strings.Replace(line, pair[0], pair[1], 1)
+						m.Text = strings.Join(lines, "\n")
+						return nil
+					}
+				}
+			}
+			return nil
+		})
+	case "edit":
+		newText := strings.TrimSpace(body.Text)
+		if newText == "" {
+			jsonOut(w, 400, map[string]string{"error": "内容为空"})
+			return
+		}
+		err = v.MutateMessage(id, func(m *Message) error {
+			if tm := trashRe.FindString(m.Text); tm != "" && !strings.Contains(newText, "#trash(") {
+				m.Text = newText + tm
+			} else {
+				m.Text = newText
+			}
+			return nil
+		})
+	case "flip":
+		var side string
+		side, err = v.FlipSide(id, time.Now().Format("2006-01-02"))
+		if err == nil {
+			s.broadcast(v.Rev())
+			s.scheduleAutoSync()
+			jsonOut(w, 200, map[string]any{"ok": true, "side": side})
+			return
+		}
+	default:
+		jsonOut(w, 404, map[string]string{"error": "未知操作"})
+		return
+	}
+	if err != nil {
+		jsonOut(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
+	s.broadcast(v.Rev())
+	s.scheduleAutoSync()
+	jsonOut(w, 200, map[string]bool{"ok": true})
+}
+
+func (s *Server) syncConfig(w http.ResponseWriter, r *http.Request) {
+	v := s.Mgr.Current()
+	if v == nil {
+		jsonOut(w, 400, map[string]string{"error": "没有打开的库"})
+		return
+	}
+	if r.Method == http.MethodGet {
+		cfg := v.GetConfig()
+		if cfg.RemotePath == "" {
+			cfg.RemotePath = "/Plainote/" + v.Meta.Name
+		}
+		jsonOut(w, 200, map[string]any{
+			"config":      cfg,
+			"hasPassword": s.Secrets.HasWebDAVPassword(v.Meta.VaultID),
+			"status":      s.getSyncStatus(v.Meta.VaultID),
+			"vaultId":     v.Meta.VaultID,
+			"vaultName":   v.Meta.Name,
+		})
+		return
+	}
+	var body struct {
+		SyncProvider string `json:"syncProvider"`
+		WebDAVURL    string `json:"webdavUrl"`
+		WebDAVUser   string `json:"webdavUser"`
+		WebDAVPass   string `json:"webdavPassword"`
+		RemotePath   string `json:"remotePath"`
+		AutoSync     bool   `json:"autoSync"`
+		SyncDelaySec int    `json:"syncDelaySec"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	cfg := v.GetConfig()
+	cfg.SyncProvider = body.SyncProvider
+	cfg.WebDAVURL = strings.TrimSpace(body.WebDAVURL)
+	cfg.WebDAVUser = strings.TrimSpace(body.WebDAVUser)
+	cfg.RemotePath = strings.TrimSpace(body.RemotePath)
+	cfg.AutoSync = body.AutoSync
+	if body.SyncDelaySec >= 2 && body.SyncDelaySec <= 120 {
+		cfg.SyncDelaySec = body.SyncDelaySec
+	}
+	if err := v.UpdateConfig(cfg); err != nil {
+		jsonOut(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
+	if body.WebDAVPass != "" {
+		if err := s.Secrets.SetWebDAVPassword(v.Meta.VaultID, body.WebDAVPass); err != nil {
+			jsonOut(w, 500, map[string]string{"error": "保存本地密码失败：" + err.Error()})
+			return
+		}
+	}
+	s.broadcast(v.Rev())
+	jsonOut(w, 200, map[string]any{
+		"ok":          true,
+		"config":      v.GetConfig(),
+		"hasPassword": s.Secrets.HasWebDAVPassword(v.Meta.VaultID),
+	})
+}
+
+func (s *Server) syncTest(w http.ResponseWriter, r *http.Request) {
+	v := s.Mgr.Current()
+	var body struct {
+		WebDAVURL  string `json:"webdavUrl"`
+		WebDAVUser string `json:"webdavUser"`
+		WebDAVPass string `json:"webdavPassword"`
+		RemotePath string `json:"remotePath"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	tr, err := s.buildTransport(v, body.WebDAVURL, body.RemotePath, body.WebDAVUser, body.WebDAVPass)
+	if err != nil {
+		jsonOut(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	if err := tr.TestConnection(ctx); err != nil {
+		jsonOut(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
+	caps := tr.Capabilities()
+	jsonOut(w, 200, map[string]any{
+		"ok":              true,
+		"supportsIfMatch": caps.SupportsIfMatch,
+		"message":         "WebDAV 连接成功！",
+	})
+}
+
+func (s *Server) syncPreview(w http.ResponseWriter, r *http.Request) {
+	v := s.Mgr.Current()
+	var body struct {
+		WebDAVURL  string `json:"webdavUrl"`
+		WebDAVUser string `json:"webdavUser"`
+		WebDAVPass string `json:"webdavPassword"`
+		RemotePath string `json:"remotePath"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	tr, err := s.buildTransport(v, body.WebDAVURL, body.RemotePath, body.WebDAVUser, body.WebDAVPass)
+	if err != nil {
+		jsonOut(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+	defer cancel()
+	preview, err := NewSyncEngine(v, tr).Preview(ctx)
+	if err != nil {
+		jsonOut(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
+	jsonOut(w, 200, preview)
+}
+
+func (s *Server) syncRun(w http.ResponseWriter, r *http.Request) {
+	v := s.Mgr.Current()
+	var body struct {
+		Mode               string `json:"mode"`
+		ForceVaultMismatch bool   `json:"forceVaultMismatch"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+	defer cancel()
+	res, err := s.runSyncForVault(ctx, v, SyncOptions{
+		Mode:               body.Mode,
+		ForceVaultMismatch: body.ForceVaultMismatch,
+		SnapshotDir:        filepath.Join(s.Mgr.DataDir, "snapshots"),
+	})
+	if err != nil {
+		jsonOut(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
+	jsonOut(w, 200, res)
+}
+
+func (s *Server) listVaults(w http.ResponseWriter, r *http.Request) {
+	jsonOut(w, 200, map[string]any{
+		"vaults":     s.Mgr.ListVaults(),
+		"defaultDir": s.Opts.DefaultDir,
+		"canPickDir": s.Opts.DirPicker != nil,
+	})
+}
+
+func (s *Server) createVault(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ParentDir string `json:"parentDir"`
+		Name      string `json:"name"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	v, err := s.Mgr.CreateVault(body.ParentDir, body.Name)
+	if err != nil {
+		jsonOut(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
+	s.broadcast(v.Rev())
+	jsonOut(w, 200, map[string]any{"ok": true, "path": v.Dir, "name": v.Meta.Name})
+}
+
+func (s *Server) openVault(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Path string `json:"path"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	v, err := s.Mgr.OpenVault(body.Path)
+	if err != nil {
+		jsonOut(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
+	s.broadcast(v.Rev())
+	jsonOut(w, 200, map[string]any{"ok": true, "path": v.Dir, "name": v.Meta.Name, "readOnly": v.ReadOnly})
+}
+
+func (s *Server) switchVault(w http.ResponseWriter, r *http.Request) {
+	s.openVault(w, r)
+}
+
+func (s *Server) forkVault(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Path string `json:"path"`
+		Name string `json:"name"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	v, err := s.Mgr.ForkVault(body.Path, body.Name)
+	if err != nil {
+		jsonOut(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
+	s.broadcast(v.Rev())
+	jsonOut(w, 200, map[string]any{"ok": true, "vaultId": v.Meta.VaultID})
+}
+
+func (s *Server) relocateVault(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		OldPath string `json:"oldPath"`
+		NewPath string `json:"newPath"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	v, err := s.Mgr.RelocateVault(body.OldPath, body.NewPath)
+	if err != nil {
+		jsonOut(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
+	s.broadcast(v.Rev())
+	jsonOut(w, 200, map[string]any{"ok": true, "path": v.Dir})
+}
+
+func (s *Server) removeVault(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Path string `json:"path"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	if err := s.Mgr.RemoveVault(body.Path); err != nil {
+		jsonOut(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
+	s.broadcast(s.Mgr.Current().Rev())
+	jsonOut(w, 200, map[string]bool{"ok": true})
+}
+
+func (s *Server) deleteVault(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Path string `json:"path"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	if err := s.Mgr.DeleteVault(body.Path); err != nil {
+		jsonOut(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
+	s.broadcast(s.Mgr.Current().Rev())
+	jsonOut(w, 200, map[string]bool{"ok": true})
+}
+
+func (s *Server) importZipVault(w http.ResponseWriter, r *http.Request) {
+	file, head, err := r.FormFile("file")
+	if err != nil {
+		jsonOut(w, 400, map[string]string{"error": "没有选择 zip 文件"})
+		return
+	}
+	defer file.Close()
+	data, err := io.ReadAll(file)
+	if err != nil {
+		jsonOut(w, 400, map[string]string{"error": "读取 zip 失败"})
+		return
+	}
+	name := strings.TrimSpace(r.FormValue("name"))
+	if name == "" {
+		name = strings.TrimSuffix(head.Filename, filepath.Ext(head.Filename))
+	}
+	parentDir := strings.TrimSpace(r.FormValue("parentDir"))
+	v, rep, err := s.Mgr.ImportZipAsVault(parentDir, name, data)
+	if err != nil {
+		jsonOut(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
+	s.broadcast(v.Rev())
+	jsonOut(w, 200, map[string]any{"ok": true, "path": v.Dir, "name": v.Meta.Name, "report": rep})
+}
+
+func (s *Server) pickDir(w http.ResponseWriter, r *http.Request) {
+	if s.Opts.DirPicker == nil {
+		jsonOut(w, 400, map[string]string{"error": "当前平台不支持服务端弹窗选择，请手动输入路径"})
+		return
+	}
+	var body struct {
+		Title string `json:"title"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	if body.Title == "" {
+		body.Title = "选择 Plainote 库文件夹"
+	}
+	path, err := s.Opts.DirPicker(body.Title)
+	if err != nil {
+		jsonOut(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
+	jsonOut(w, 200, map[string]string{"path": path})
+}
+
+func (s *Server) exportZip(w http.ResponseWriter, r *http.Request) {
+	v := s.Mgr.Current()
+	safeName := regexp.MustCompile(`[^\p{L}\p{N}_\-]+`).ReplaceAllString(v.Meta.Name, "_")
+	if safeName == "" {
+		safeName = "Plainote"
+	}
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%s-backup-%s.zip", safeName, time.Now().Format("20060102-150405")))
+	_ = v.ExportZip(w)
+}
+
+func (s *Server) importZip(w http.ResponseWriter, r *http.Request) {
+	file, _, err := r.FormFile("file")
+	if err != nil {
+		jsonOut(w, 400, map[string]string{"error": "没有文件"})
+		return
+	}
+	defer file.Close()
+	data, err := io.ReadAll(file)
+	if err != nil {
+		jsonOut(w, 400, map[string]string{"error": "读取失败"})
+		return
+	}
+	v := s.Mgr.Current()
+	rep, err := v.ImportZip(data)
+	if err != nil {
+		jsonOut(w, 400, map[string]string{"error": "导入失败：" + err.Error()})
+		return
+	}
+	s.broadcast(v.Rev())
+	s.scheduleAutoSync()
+	jsonOut(w, 200, rep)
+}
+
+func (s *Server) simulate(w http.ResponseWriter, r *http.Request) {
+	v := s.Mgr.Current()
+	items, err := v.SimulateFork(time.Now().Format("2006-01-02"))
+	if err != nil {
+		jsonOut(w, 400, map[string]string{"error": "笔记太少，先写至少 2 条再模拟"})
+		return
+	}
+	jsonOut(w, 200, map[string]any{"items": items})
+}
+
+func (s *Server) raw(w http.ResponseWriter, r *http.Request) {
+	date := r.URL.Query().Get("date")
+	if !regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`).MatchString(date) {
+		date = time.Now().Format("2006-01-02")
+	}
+	v := s.Mgr.Current()
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = w.Write([]byte(v.RawDay(date)))
+}

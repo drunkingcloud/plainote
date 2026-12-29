@@ -1,0 +1,979 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<link rel="icon" type="image/png" href="/favicon.png">
+<title>Plainote</title>
+<style>
+:root{
+  --bg:#f4f1ea; --panel:#fbf9f4; --card:#ffffff; --ink:#2b2620; --muted:#8a8175;
+  --line:#e6ded2; --accent:#3e6b4f; --accent-ink:#ffffff; --me:#dfeadb;
+  --tag:#eef2e4; --danger:#b3402e; --warn:#a86416; --warn-bg:#fbf0df;
+  --shadow:0 8px 30px rgba(60,50,30,.12);
+}
+body.dark{
+  --bg:#171814; --panel:#1e201c; --card:#262822; --ink:#ece7db; --muted:#9a958a;
+  --line:#33352f; --accent:#7fb08d; --accent-ink:#14201a; --me:#2c3a2e;
+  --tag:#2e332a; --danger:#e07a68; --warn:#e0a458; --warn-bg:#382d1f;
+  --shadow:0 8px 30px rgba(0,0,0,.45);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;height:100dvh}
+body{margin:0;font-family:"Segoe UI","Microsoft YaHei UI","PingFang SC","Noto Sans SC",system-ui,sans-serif;background:var(--bg);color:var(--ink);display:flex;overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
+input,textarea{font:inherit;color:inherit}
+
+/* Sidebar */
+#backdrop{display:none;position:fixed;inset:0;background:rgba(20,18,12,.42);z-index:25}
+#side{width:272px;flex:none;background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:16px 14px;gap:12px;overflow-y:auto;z-index:30}
+.brand{font-size:13px;font-weight:700;letter-spacing:.06em;color:var(--muted);padding:0 4px}
+.vaultBox{border:1px solid var(--line);background:var(--card);border-radius:14px;padding:12px 13px;display:flex;flex-direction:column;gap:6px}
+.vaultHead{display:flex;align-items:center;gap:8px}
+.vaultName{font-size:17px;font-weight:700;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vaultPath{font-size:11px;color:var(--muted);word-break:break-all;line-height:1.4;max-height:32px;overflow:hidden}
+.vaultBtn{width:100%;padding:7px 10px;border-radius:9px;border:1px solid var(--line);background:var(--panel);font-size:13px;font-weight:600;color:var(--accent)}
+.vaultBtn:hover{border-color:var(--accent);background:var(--tag)}
+.vbadge{font-size:11px;padding:2px 7px;border-radius:999px;background:var(--warn-bg);color:var(--warn);font-weight:600}
+
+.searchWrap{position:relative}
+#search{width:100%;padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);outline:none;font-size:14px}
+#search:focus{border-color:var(--accent)}
+#tagDrop{display:none;position:absolute;left:0;right:0;top:calc(100% + 4px);background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);max-height:240px;overflow-y:auto;z-index:40;padding:4px}
+#tagDrop.show{display:block}
+#tagDrop button{width:100%;display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border-radius:8px;font-size:13.5px;text-align:left}
+#tagDrop button:hover{background:var(--tag)}
+#tagDrop .n{color:var(--muted);font-size:12px}
+
+.nav{display:flex;flex-direction:column;gap:2px}
+.nav button{display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border-radius:9px;text-align:left;font-size:14px}
+.nav button:hover{background:var(--tag)}
+.nav button.on{background:var(--me);font-weight:600}
+.nav .n{color:var(--muted);font-size:12px}
+h4{margin:4px 10px 4px;font-size:12px;color:var(--muted);font-weight:600;letter-spacing:.08em}
+
+.monthGroup{display:flex;flex-direction:column;gap:2px}
+.monthBtn{display:flex;justify-content:space-between;align-items:center;padding:7px 10px;border-radius:9px;font-size:13.5px;font-weight:600}
+.monthBtn:hover{background:var(--tag)}
+.monthBtn .arrow{display:inline-block;width:14px;color:var(--muted);font-size:11px;transition:transform .15s}
+.monthGroup.open .monthBtn .arrow{transform:rotate(90deg)}
+.monthDays{display:none;flex-direction:column;gap:1px;padding-left:14px}
+.monthGroup.open .monthDays{display:flex}
+.monthDays button{display:flex;justify-content:space-between;align-items:center;padding:6px 10px;border-radius:8px;font-size:13px}
+.monthDays button:hover{background:var(--tag)}
+.monthDays button.on{background:var(--me);font-weight:600}
+
+/* Main */
+#main{flex:1;display:flex;flex-direction:column;min-width:0;height:100%}
+#top{display:flex;align-items:center;gap:8px;padding:12px 18px;border-bottom:1px solid var(--line);background:var(--panel);flex:none}
+#menuBtn{display:none;font-size:20px;padding:4px 8px;border-radius:8px}
+#menuBtn:hover{background:var(--tag)}
+#top .title{font-size:16px;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#top .sub{color:var(--muted);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.spacer{flex:1}
+.pill{padding:6px 13px;border:1px solid var(--line);border-radius:999px;background:var(--card);font-size:13px;white-space:nowrap}
+.pill:hover{border-color:var(--accent)}
+.pill.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
+.pill.danger{border-color:var(--danger);color:var(--danger)}
+.pill.danger.armed{background:var(--danger);color:#fff}
+.syncDot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px;background:var(--muted);vertical-align:middle}
+.syncDot.ok{background:#3e8e5c}
+.syncDot.syncing{background:#d48c24}
+.syncDot.error{background:var(--danger)}
+
+#banner{display:none;padding:8px 18px;background:var(--warn-bg);color:var(--warn);font-size:13px;border-bottom:1px solid var(--line);align-items:center;gap:10px}
+#banner.show{display:flex}
+
+#stream{flex:1;overflow-y:auto;padding:16px 22px 10px;display:flex;flex-direction:column;gap:10px;-webkit-overflow-scrolling:touch}
+.moreBtn{align-self:center;margin:4px 0 8px;padding:6px 16px;border-radius:999px;border:1px solid var(--line);background:var(--panel);color:var(--muted);font-size:12.5px}
+.moreBtn:hover{border-color:var(--accent);color:var(--accent)}
+.daysep{align-self:center;color:var(--muted);font-size:12px;background:var(--panel);border:1px solid var(--line);padding:3px 12px;border-radius:999px;margin:8px 0 2px}
+.row{display:flex}
+.row.me{justify-content:flex-end}
+.bubble{max-width:min(680px,82%);background:var(--card);border:1px solid var(--line);border-radius:18px;padding:10px 14px 8px;box-shadow:0 1px 2px rgba(0,0,0,.04);position:relative}
+.row.me .bubble{background:var(--me);border-color:transparent;border-bottom-right-radius:6px}
+.row:not(.me) .bubble{border-bottom-left-radius:6px}
+.bubble .txt{white-space:pre-wrap;word-break:break-word;line-height:1.65;font-size:15px}
+.bubble blockquote{margin:0 0 6px;padding:6px 10px;border-left:3px solid var(--accent);color:var(--muted);background:var(--tag);border-radius:0 8px 8px 0;font-size:13px}
+.bubble blockquote.ref{cursor:pointer}
+.bubble blockquote.ref:hover{filter:brightness(.97)}
+.bubble blockquote .refbadge{display:inline-block;margin-left:8px;padding:0 8px;border-radius:999px;background:var(--card);color:var(--danger);font-size:11px;font-weight:600}
+.bubble.flash{outline:3px solid var(--accent);outline-offset:2px}
+.bubble pre{margin:6px 0;padding:10px 12px;border-radius:10px;background:var(--panel);border:1px solid var(--line);overflow-x:auto;font-size:13px;line-height:1.5;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+.bubble code{background:var(--tag);padding:1px 5px;border-radius:5px;font-size:13px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+.bubble a{color:var(--accent);text-decoration:underline;word-break:break-all}
+.tag{display:inline-block;background:var(--tag);color:var(--accent);border-radius:999px;padding:0 8px;font-size:12.5px;cursor:pointer}
+.todo{display:flex;gap:8px;align-items:flex-start}
+.todo input{margin-top:4px;accent-color:var(--accent);width:16px;height:16px;cursor:pointer;flex:none}
+.todo.done span{text-decoration:line-through;color:var(--muted)}
+.meta{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px;font-size:11px;color:var(--muted)}
+.meta .acts{opacity:0;transition:opacity .15s;display:flex;gap:9px;margin-left:auto}
+.bubble:hover .acts,.bubble.active .acts{opacity:1}
+.meta .acts button{color:var(--muted);padding:2px 0;font-size:12px}
+.meta .acts button:hover{color:var(--accent)}
+.meta .acts button.del:hover{color:var(--danger)}
+.empty{align-self:center;color:var(--muted);margin-top:60px;text-align:center;line-height:2;font-size:14px}
+
+/* Composer */
+#composer{padding:10px 18px calc(14px + env(safe-area-inset-bottom,0px));flex:none;background:var(--bg)}
+#replyChip{display:none;align-items:center;gap:10px;background:var(--tag);border:1px solid var(--line);border-radius:12px;padding:7px 12px;margin-bottom:8px;font-size:13px;color:var(--muted)}
+#replyChip.show{display:flex}
+#replyChip .snap{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#box{display:flex;gap:8px;align-items:flex-end;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:8px 10px;box-shadow:var(--shadow)}
+#input{flex:1;border:none;outline:none;resize:none;background:none;max-height:140px;line-height:1.55;font-size:15px;padding:2px 4px}
+#send{background:var(--accent);color:var(--accent-ink);border-radius:12px;padding:8px 16px;font-weight:600;flex:none}
+#send:disabled{opacity:.45;cursor:not-allowed}
+#hint{color:var(--muted);font-size:11px;margin-top:6px;text-align:center}
+
+/* Modals */
+.modal{position:fixed;inset:0;background:rgba(20,18,12,.48);display:none;align-items:center;justify-content:center;z-index:50;padding:14px}
+.modal.open{display:flex}
+.modalCard{width:min(760px,100%);max-height:88dvh;overflow-y:auto;background:var(--panel);border-radius:18px;padding:20px 22px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:12px}
+.modalHead{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.modalHead h2{margin:0;font-size:18px}
+.modalCard p{margin:0;color:var(--muted);font-size:13.5px;line-height:1.65}
+.btnRow{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+
+.tabs{display:flex;gap:6px;border-bottom:1px solid var(--line);padding-bottom:8px}
+.tabs button{padding:6px 14px;border-radius:999px;font-size:13.5px;color:var(--muted)}
+.tabs button.on{background:var(--me);color:var(--ink);font-weight:650}
+.tabPane{display:none;flex-direction:column;gap:12px}
+.tabPane.on{display:flex}
+
+.vItem{border:1px solid var(--line);background:var(--card);border-radius:13px;padding:12px 14px;display:flex;flex-direction:column;gap:8px}
+.vItem.cur{border-color:var(--accent)}
+.vItemTop{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.vItemName{font-weight:700;font-size:15px}
+.vItemPath{font-size:12px;color:var(--muted);word-break:break-all}
+.vForm{border-top:1px solid var(--line);padding-top:12px;display:flex;flex-direction:column;gap:8px}
+.vFormRow{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.vInput{flex:1;min-width:160px;padding:8px 11px;border:1px solid var(--line);border-radius:10px;background:var(--card);outline:none;font-size:13.5px}
+.vInput:focus{border-color:var(--accent)}
+.field{display:flex;flex-direction:column;gap:4px;flex:1;min-width:200px}
+.field label{font-size:12px;color:var(--muted);font-weight:600}
+
+.syncBox{border:1px solid var(--line);background:var(--card);border-radius:12px;padding:12px 14px;font-size:13.5px;line-height:1.65;display:flex;flex-direction:column;gap:8px}
+.syncBox.warn{border-color:var(--warn);background:var(--warn-bg)}
+
+#labOut,#syncOut{font-size:13.5px;line-height:1.7}
+.item{border:1px solid var(--line);background:var(--card);border-radius:12px;padding:10px 14px;margin:8px 0}
+.badge{display:inline-block;border-radius:999px;padding:1px 9px;font-size:11.5px;font-weight:600;margin-right:6px}
+.b-added{background:#dfeadb;color:#2e5a3c}
+.b-updated{background:#dce9f5;color:#1e5684}
+.b-skipped{background:var(--tag);color:var(--muted)}
+.b-conflict{background:#f6ddd6;color:var(--danger)}
+.rawPre{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;overflow-x:auto;font-size:12.5px;line-height:1.6;white-space:pre-wrap;word-break:break-word}
+
+#toast{position:fixed;bottom:76px;left:50%;transform:translateX(-50%) translateY(16px);background:var(--ink);color:var(--bg);padding:9px 18px;border-radius:999px;opacity:0;transition:.22s;pointer-events:none;font-size:13.5px;z-index:80;max-width:90vw;text-align:center}
+#toast.show{opacity:1;transform:translateX(-50%)}
+
+@media(max-width:820px){
+  #menuBtn{display:inline-flex;align-items:center;justify-content:center}
+  #side{position:fixed;left:0;top:0;bottom:0;transform:translateX(-102%);transition:transform .2s ease;box-shadow:var(--shadow)}
+  body.drawer-open #side{transform:translateX(0)}
+  body.drawer-open #backdrop{display:block}
+  #stream{padding:12px 12px 8px}
+  .bubble{max-width:88%}
+  .meta .acts{opacity:1}
+  #composer{padding:8px 10px calc(10px + env(safe-area-inset-bottom,0px))}
+  #hint{display:none}
+}
+</style>
+</head>
+<body>
+<div id="backdrop"></div>
+<aside id="side">
+  <div class="brand">Plainote</div>
+  <div class="vaultBox">
+    <div class="vaultHead">
+      <div class="vaultName" id="vaultName">我的想法</div>
+      <span class="vbadge" id="roBadge" style="display:none">只读</span>
+    </div>
+    <div class="vaultPath" id="vaultPath"></div>
+    <button class="vaultBtn" id="vaultMgrBtn">管理库</button>
+  </div>
+
+  <div class="searchWrap">
+    <input id="search" placeholder="搜索笔记，输入 # 按标签筛选…">
+    <div id="tagDrop"></div>
+  </div>
+
+  <nav class="nav" id="filters">
+    <button data-f="" class="on">全部笔记 <span class="n" id="nTotal">0</span></button>
+    <button data-f="trash">回收站 <span class="n" id="nTrash">0</span></button>
+  </nav>
+
+  <div>
+    <h4>日期</h4>
+    <div id="months"></div>
+  </div>
+</aside>
+
+<section id="main">
+  <div id="top">
+    <button id="menuBtn" title="菜单">☰</button>
+    <div style="min-width:0">
+      <div class="title" id="viewTitle">全部笔记</div>
+      <div class="sub" id="viewSub">纯文本即真源 · 点气泡 ⇄ 换边</div>
+    </div>
+    <div class="spacer"></div>
+    <button class="pill" id="themeBtn">明暗</button>
+    <button class="pill primary" id="syncBtn"><span class="syncDot" id="syncDot"></span><span id="syncBtnLabel">同步</span></button>
+  </div>
+
+  <div id="banner"></div>
+  <div id="stream"></div>
+
+  <div id="composer">
+    <div id="replyChip"><span>↩ 回复</span><span class="snap" id="replySnap"></span><button id="replyCancel" title="取消回复">✕</button></div>
+    <div id="box">
+      <textarea id="input" rows="1" placeholder="写点什么… 支持 #标签"></textarea>
+      <button id="send">发送</button>
+    </div>
+    <div id="hint">回车发送 · Ctrl+Enter 换行 · 中文输入法选词不误发 · Ctrl+K 搜索</div>
+  </div>
+</section>
+
+<!-- Vault Manager Modal -->
+<div class="modal" id="vaultModal">
+  <div class="modalCard">
+    <div class="modalHead">
+      <h2>管理库</h2>
+      <button class="pill" id="vaultClose">关闭</button>
+    </div>
+    <p>每个库就是一个普通文件夹，拷走即完整。不同库的笔记、标签、搜索、引用与同步策略完全隔离。</p>
+    <div id="vaultList" style="display:flex;flex-direction:column;gap:8px"></div>
+
+    <div class="vForm">
+      <div style="font-weight:650;font-size:14px">新建库</div>
+      <div class="vFormRow">
+        <input class="vInput" id="newVaultName" placeholder="库名称（如：杂资讯）">
+        <input class="vInput" id="newVaultParent" placeholder="父文件夹路径（留空则同级创建）">
+        <button class="pill" id="pickNewParentBtn">选目录</button>
+        <button class="pill primary" id="createVaultBtn">创建</button>
+      </div>
+    </div>
+
+    <div class="vForm">
+      <div style="font-weight:650;font-size:14px">打开已有文件夹 / 导入 zip 为新库</div>
+      <div class="vFormRow">
+        <input class="vInput" id="openVaultPath" placeholder="已有库文件夹路径">
+        <button class="pill" id="pickOpenBtn">选目录</button>
+        <button class="pill primary" id="openVaultBtn">打开</button>
+      </div>
+      <div class="vFormRow">
+        <button class="pill" id="importZipVaultBtn">导入备份 zip 为新库</button>
+        <input type="file" id="importZipVaultFile" accept=".zip" hidden>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Sync Modal (WebDAV + Manual Zip Backup) -->
+<div class="modal" id="syncModal">
+  <div class="modalCard">
+    <div class="modalHead">
+      <h2>同步与备份</h2>
+      <button class="pill" id="syncClose">关闭</button>
+    </div>
+
+    <div class="tabs">
+      <button class="on" data-tab="webdav">WebDAV 同步</button>
+      <button data-tab="manual">手动导入导出 (zip)</button>
+    </div>
+
+    <div class="tabPane on" id="pane-webdav">
+      <p>为当前库配置 WebDAV（支持坚果云 / 群晖 NAS / Nextcloud）。配置随库走，<b>密码仅存本机私有目录，绝不上传、不进库文件夹</b>。采用单清单增量同步，极大节省请求数。</p>
+
+      <div class="btnRow">
+        <span style="font-size:12.5px;color:var(--muted)">快捷预设：</span>
+        <button class="pill" onclick="applyPreset('nutstore')">坚果云</button>
+        <button class="pill" onclick="applyPreset('synology')">群晖 NAS</button>
+        <button class="pill" onclick="applyPreset('nextcloud')">Nextcloud</button>
+      </div>
+
+      <div class="vFormRow">
+        <div class="field">
+          <label>WebDAV 服务器地址</label>
+          <input class="vInput" id="wdUrl" placeholder="例如 https://dav.jianguoyun.com/dav/">
+        </div>
+        <div class="field">
+          <label>远端库路径（每个库应独立）</label>
+          <input class="vInput" id="wdPath" placeholder="/Plainote/我的想法">
+        </div>
+      </div>
+
+      <div class="vFormRow">
+        <div class="field">
+          <label>用户名 / 邮箱</label>
+          <input class="vInput" id="wdUser" placeholder="坚果云注册邮箱或 NAS 账号">
+        </div>
+        <div class="field">
+          <label>应用密码 <span id="pwdSavedHint" style="color:var(--accent);font-weight:500"></span></label>
+          <input class="vInput" id="wdPass" type="password" placeholder="输入应用专用密码（留空沿用已存密码）">
+        </div>
+      </div>
+
+      <div class="vFormRow">
+        <label style="display:flex;align-items:center;gap:6px;font-size:13.5px;cursor:pointer">
+          <input type="checkbox" id="wdAuto" style="accent-color:var(--accent);width:16px;height:16px">
+          编辑停顿后自动同步
+        </label>
+        <span style="font-size:13px;color:var(--muted)">延迟秒数 (2-120)：</span>
+        <input class="vInput" id="wdDelay" type="number" min="2" max="120" value="15" style="max-width:90px;flex:none">
+      </div>
+
+      <div class="btnRow">
+        <button class="pill" id="wdSaveBtn">保存配置</button>
+        <button class="pill" id="wdTestBtn">测试连接</button>
+        <button class="pill" id="wdPreviewBtn">预览差异</button>
+        <button class="pill primary" id="wdSyncBtn">立即同步</button>
+      </div>
+
+      <div id="syncOut"></div>
+    </div>
+
+    <div class="tabPane" id="pane-manual">
+      <p>离线手动同步 = 导出 zip → 另一端导入合并。按消息 ID 裁决：新增写入、相同跳过、<b>冲突不覆盖本地</b>（对方版本存入 <code>conflicts/</code>）。</p>
+      <div class="btnRow">
+        <button class="pill primary" id="exportBtn">导出备份 zip</button>
+        <button class="pill" id="importBtn">导入备份并合并</button>
+        <input type="file" id="importFile" accept=".zip" hidden>
+        <button class="pill" id="simBtn">模拟冲突预览</button>
+        <button class="pill" id="rawBtn">看今日 md 原文</button>
+      </div>
+      <div id="labOut"><p>点击上方按钮导出/导入备份，或查看当前库的真实 Markdown 文件内容。</p></div>
+    </div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+const $=s=>document.querySelector(s);
+let view={filter:'',date:'',tag:'',q:'',refby:'',limit:100};
+let replyTo=null, today='', composing=false, allTags=[], openMonths=new Set();
+let stateData=null, armedDeletePath=null;
+
+if(localStorage.getItem('plainote-theme')==='dark') document.body.classList.add('dark');
+
+function toast(t){
+  const el=$('#toast'); el.textContent=t; el.classList.add('show');
+  clearTimeout(window._tt); window._tt=setTimeout(()=>el.classList.remove('show'),2800);
+}
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function closeDrawer(){document.body.classList.remove('drawer-open')}
+
+$('#menuBtn').onclick=()=>document.body.classList.toggle('drawer-open');
+$('#backdrop').onclick=closeDrawer;
+$('#themeBtn').onclick=()=>{
+  const dark=document.body.classList.toggle('dark');
+  localStorage.setItem('plainote-theme', dark?'dark':'light');
+};
+
+function renderText(m){
+  const lines=m.text.split('\n');
+  let html='', inFence=false, fenceChar='', codeBuf=[];
+  for(const line of lines){
+    const t=line.trim();
+    if(t.startsWith('```')||t.startsWith('~~~')){
+      const ch=t[0];
+      if(!inFence){ inFence=true; fenceChar=ch; codeBuf=[]; continue; }
+      if(ch===fenceChar){
+        inFence=false;
+        html+='<pre>'+esc(codeBuf.join('\n'))+'</pre>';
+        codeBuf=[];
+        continue;
+      }
+    }
+    if(inFence){ codeBuf.push(line); continue; }
+    if(t.startsWith('>')){
+      const q=t.replace(/^>\s?/,'').replace(/<!--\s*ref:[0-9a-fA-F]{8,32}\s*-->/,'').trim();
+      if(m.refId && q.startsWith('↩')){
+        const badge={edited:'原文已编辑',trashed:'原文已删除',missing:'原文不在本库'}[m.refState]||'';
+        const shown=m.refState==='trashed'?'↩ 原文已删除（快照已折叠）':q;
+        html+='<blockquote class="ref" title="点击跳回原文" onclick="jumpToRef(\''+m.refId+'\',\''+(m.refState||'')+'\')">'+inline(shown)
+          +(badge && m.refState!=='trashed'?'<span class="refbadge">'+badge+'</span>':'')+'</blockquote>';
+      }else{
+        html+='<blockquote>'+inline(q)+'</blockquote>';
+      }
+      continue;
+    }
+    const todo=t.match(/^- \[( |x|X)\]\s?(.*)$/);
+    if(todo){
+      const done=todo[1].toLowerCase()==='x';
+      html+='<div class="todo'+(done?' done':'')+'"><input type="checkbox" '+(done?'checked':'')+' onchange="toggleTodo(\''+m.id+'\')"><span>'+inline(todo[2])+'</span></div>';
+      continue;
+    }
+    html+='<div>'+(line===''?'<br>':inline(line))+'</div>';
+  }
+  if(inFence && codeBuf.length){ html+='<pre>'+esc(codeBuf.join('\n'))+'</pre>'; }
+  return html;
+}
+function inline(s){
+  s=esc(s);
+  s=s.replace(/`([^`]+)`/g,'<code>$1</code>');
+  s=s.replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>');
+  s=s.replace(/#trash\(\d{4}-\d{2}-\d{2}\)/g,'<span class="tag">已删除</span>');
+  s=s.replace(/(^|\s)#([\p{L}\p{N}_\-]+)/gu,'$1<span class="tag" onclick="setTag(\'$2\')">#$2</span>');
+  s=s.replace(/(https?:\/\/[^\s<]+)/g,'<a href="$1" target="_blank" rel="noreferrer">$1</a>');
+  return s;
+}
+function fmtTime(ts){
+  if(!ts)return'';
+  const d=new Date(ts);
+  return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
+}
+
+function updateSyncIndicator(st){
+  const dot=$('#syncDot'), lbl=$('#syncBtnLabel');
+  dot.className='syncDot';
+  if(!st.vault.syncEnabled){
+    lbl.textContent='同步';
+    return;
+  }
+  const ss=st.syncStatus||{state:'idle'};
+  if(ss.state==='syncing'){
+    dot.classList.add('syncing'); lbl.textContent='同步中…';
+  }else if(ss.state==='error'){
+    dot.classList.add('error'); lbl.textContent='同步异常';
+  }else if(ss.state==='ok' && ss.lastSyncAt){
+    dot.classList.add('ok'); lbl.textContent='已同步 '+fmtTime(ss.lastSyncAt);
+  }else{
+    dot.classList.add('ok'); lbl.textContent='同步';
+  }
+}
+
+async function load(keepScroll){
+  const p=new URLSearchParams();
+  Object.entries(view).forEach(([k,v])=>{ if(v!==''&&v!=null) p.set(k,v); });
+  const res=await fetch('/api/state?'+p);
+  const st=await res.json();
+  if(st.error){ toast(st.error); return; }
+  stateData=st;
+  today=st.today;
+  allTags=st.tags||[];
+
+  $('#vaultName').textContent=st.vault.name||'Plainote';
+  $('#vaultPath').textContent=st.vault.path||'';
+  $('#roBadge').style.display=st.vault.readOnly?'inline-block':'none';
+  $('#send').disabled=!!st.vault.readOnly;
+  $('#input').placeholder=st.vault.readOnly?'当前库为只读模式':'写点什么… 支持 #标签';
+  updateSyncIndicator(st);
+
+  const banner=$('#banner');
+  if(st.vault.duplicateCopy){
+    banner.innerHTML='<span>⚠️ 当前库与另一已打开库拥有相同 vaultId（副本）。如要独立使用，请点「管理库 → 另存为新库」。</span>';
+    banner.classList.add('show');
+  }else if(st.vault.readOnly){
+    banner.innerHTML='<span>🔒 当前文件夹不可写，已以只读模式打开。</span>';
+    banner.classList.add('show');
+  }else{
+    banner.classList.remove('show');
+  }
+
+  $('#nTotal').textContent=st.stats.total;
+  $('#nTrash').textContent=st.stats.trash;
+
+  const curYM=today.slice(0,7);
+  if(openMonths.size===0) openMonths.add(curYM);
+  $('#months').innerHTML=(st.months||[]).map(mg=>{
+    const isOpen=openMonths.has(mg.month);
+    const daysHtml=(mg.days||[]).map(d=>
+      '<button data-d="'+d.date+'" class="'+(view.date===d.date?'on':'')+'"><span>'+d.date.slice(5)+'</span><span class="n">'+d.count+'</span></button>'
+    ).join('');
+    return '<div class="monthGroup'+(isOpen?' open':'')+'" data-ym="'+mg.month+'">'
+      +'<button class="monthBtn" onclick="toggleMonth(\''+mg.month+'\')"><span><span class="arrow">▶</span> '+mg.month+'</span><span class="n">'+mg.count+'</span></button>'
+      +'<div class="monthDays">'+daysHtml+'</div></div>';
+  }).join('') || '<div style="padding:8px 10px;color:var(--muted);font-size:12.5px">暂无日期记录</div>';
+
+  document.querySelectorAll('#months button[data-d]').forEach(b=>b.onclick=()=>{
+    view={filter:'',date:b.dataset.d,tag:'',q:'',refby:'',limit:100};
+    $('#search').value=''; syncNav(); closeDrawer(); load();
+  });
+
+  const stream=$('#stream');
+  const prevHeight=stream.scrollHeight, prevTop=stream.scrollTop;
+  if(!st.messages.length){
+    stream.innerHTML='<div class="empty">暂无笔记<br>在下方写下第一条吧</div>';
+    window._msgs={};
+    return;
+  }
+  let html='';
+  if(st.hasMore){
+    html+='<button class="moreBtn" onclick="loadMore()">加载更早的笔记（共 '+st.totalMatched+' 条）</button>';
+  }
+  let lastDate='';
+  for(const m of st.messages){
+    if(m.date!==lastDate){
+      html+='<div class="daysep">'+m.date+(m.date===today?' · 今天':'')+'</div>';
+      lastDate=m.date;
+    }
+    let me=(m.date===today);
+    if(m.side==='r') me=true;
+    else if(m.side==='l') me=false;
+
+    html+='<div class="row'+(me?' me':'')+'"><div class="bubble" id="b-'+m.id+'" onclick="touchBubble(this)">'
+      +'<div class="txt">'+renderText(m)+'</div>'
+      +'<div class="meta"><span>'+fmtTime(m.ts)+'</span>'
+      +(m.mtime?'<span title="已编辑">已编辑</span>':'')
+      +(m.refCount?'<button style="color:var(--accent);padding:0" onclick="event.stopPropagation();showRefBy(\''+m.id+'\')">↩ 被引用 '+m.refCount+'</button>':'')
+      +'<span class="acts" onclick="event.stopPropagation()">'
+      +'<button onclick="flip(\''+m.id+'\')" title="换边">⇄</button>'
+      +'<button onclick="startReply(\''+m.id+'\')">回复</button>'
+      +'<button onclick="editMsg(\''+m.id+'\')">编辑</button>'
+      +'<button onclick="copyMsg(\''+m.id+'\')">复制</button>'
+      +(m.trashed
+        ?'<button onclick="act(\''+m.id+'\',\'restore\')">恢复</button>'
+        :'<button class="del" onclick="act(\''+m.id+'\',\'trash\')">删除</button>')
+      +'</span></div></div></div>';
+  }
+  stream.innerHTML=html;
+  window._msgs=Object.fromEntries(st.messages.map(m=>[m.id,m]));
+
+  if(keepScroll==='more') stream.scrollTop=stream.scrollHeight-prevHeight+prevTop;
+  else if(keepScroll==='stay') stream.scrollTop=prevTop;
+  else stream.scrollTop=stream.scrollHeight;
+}
+
+function touchBubble(el){
+  document.querySelectorAll('.bubble.active').forEach(b=>{ if(b!==el) b.classList.remove('active'); });
+  el.classList.toggle('active');
+}
+function toggleMonth(ym){
+  if(openMonths.has(ym)) openMonths.delete(ym); else openMonths.add(ym);
+  const el=document.querySelector('.monthGroup[data-ym="'+ym+'"]');
+  if(el) el.classList.toggle('open', openMonths.has(ym));
+}
+function loadMore(){ view.limit+=100; load('more'); }
+function syncNav(){
+  document.querySelectorAll('#filters button').forEach(b=>b.classList.toggle('on', b.dataset.f===view.filter && !view.date && !view.tag && !view.refby));
+  $('#viewTitle').textContent=(view.refby?'引用了这条的笔记':'')||view.date||(view.tag?'#'+view.tag:'')
+    ||(view.filter==='trash'?'回收站':'全部笔记');
+}
+document.querySelectorAll('#filters button').forEach(b=>b.onclick=()=>{
+  view={filter:b.dataset.f,date:'',tag:'',q:view.q,refby:'',limit:100};
+  syncNav(); closeDrawer(); load();
+});
+
+function setTag(t){
+  view={filter:'',date:'',tag:t,q:'',refby:'',limit:100};
+  $('#search').value='#'+t; $('#tagDrop').classList.remove('show');
+  syncNav(); closeDrawer(); load();
+}
+function showRefBy(id){ view={filter:'',date:'',tag:'',q:'',refby:id,limit:100}; syncNav(); load(); }
+function flashBubble(id){
+  const el=document.getElementById('b-'+id);
+  if(!el) return false;
+  el.scrollIntoView({behavior:'smooth',block:'center'});
+  el.classList.add('flash');
+  setTimeout(()=>el.classList.remove('flash'),1800);
+  return true;
+}
+async function jumpToRef(id,state){
+  if(state==='missing'){ toast('原文不在当前库，仅显示快照'); return; }
+  if(flashBubble(id)) return;
+  view={filter:state==='trashed'?'trash':'',date:'',tag:'',q:'',refby:'',limit:200,locate:id};
+  syncNav(); await load('stay'); delete view.locate;
+  if(!flashBubble(id)) toast('未找到原文，可用搜索定位');
+}
+
+function startReply(id){
+  const m=window._msgs[id]; if(!m) return;
+  replyTo={id};
+  $('#replySnap').textContent=m.text.replace(/^>.*$/mg,'').replace(/\s+/g,' ').trim().slice(0,60);
+  $('#replyChip').classList.add('show');
+  $('#input').focus();
+}
+function cancelReply(){ replyTo=null; $('#replyChip').classList.remove('show'); }
+$('#replyCancel').onclick=cancelReply;
+
+async function flip(id){
+  const r=await (await fetch('/api/messages/'+id+'/flip',{method:'POST',body:'{}'})).json();
+  if(r.error){ toast(r.error); return; }
+  load('stay');
+}
+async function act(id,action){
+  const r=await (await fetch('/api/messages/'+id+'/'+action,{method:'POST',body:'{}'})).json();
+  if(r.error){ toast(r.error); return; }
+  toast(action==='trash'?'已移入回收站':'已恢复');
+  load('stay');
+}
+async function toggleTodo(id){ await fetch('/api/messages/'+id+'/toggle-todo',{method:'POST',body:'{}'}); load('stay'); }
+function copyMsg(id){
+  const m=window._msgs[id]; if(!m) return;
+  if(window.PlainoteNative && window.PlainoteNative.copyText){
+    window.PlainoteNative.copyText(m.text); toast('已复制');
+  }else if(navigator.clipboard){
+    navigator.clipboard.writeText(m.text).then(()=>toast('已复制'));
+  }
+}
+function editMsg(id){
+  const m=window._msgs[id], box=$('#b-'+id+' .txt');
+  box.innerHTML='<textarea style="width:100%;min-height:74px;border:1px solid var(--line);border-radius:10px;padding:8px;background:var(--panel)">'+esc(m.text)+'</textarea>'
+    +'<div style="margin-top:6px;display:flex;gap:8px"><button class="pill primary" id="saveEdit">保存</button><button class="pill" onclick="load(\'stay\')">取消</button></div>';
+  const ta=box.querySelector('textarea'); ta.focus();
+  box.querySelector('#saveEdit').onclick=async()=>{
+    const r=await (await fetch('/api/messages/'+id+'/edit',{method:'POST',body:JSON.stringify({text:ta.value})})).json();
+    if(r.error){ toast(r.error); return; }
+    toast('已保存'); load('stay');
+  };
+}
+
+const input=$('#input');
+input.addEventListener('compositionstart',()=>composing=true);
+input.addEventListener('compositionend',()=>composing=false);
+input.addEventListener('input',()=>{ input.style.height='auto'; input.style.height=Math.min(input.scrollHeight,140)+'px'; });
+input.addEventListener('keydown',e=>{
+  if(e.key==='Enter' && !composing && !e.isComposing){
+    if(e.ctrlKey||e.metaKey||e.shiftKey){
+      if(!e.shiftKey){
+        e.preventDefault();
+        const s=input.selectionStart;
+        input.value=input.value.slice(0,s)+'\n'+input.value.slice(s);
+        input.selectionStart=input.selectionEnd=s+1;
+        input.dispatchEvent(new Event('input'));
+      }
+    }else{ e.preventDefault(); send(); }
+  }
+});
+async function send(){
+  const text=input.value.trim(); if(!text) return;
+  input.value=''; input.dispatchEvent(new Event('input'));
+  const payload={text}; if(replyTo) payload.refId=replyTo.id;
+  cancelReply();
+  const r=await (await fetch('/api/messages',{method:'POST',body:JSON.stringify(payload)})).json();
+  if(r.error){ toast(r.error); input.value=text; return; }
+  view={filter:'',date:'',tag:'',q:'',refby:'',limit:100};
+  $('#search').value=''; syncNav(); load();
+}
+$('#send').onclick=send;
+
+let searchTimer;
+const searchEl=$('#search'), tagDrop=$('#tagDrop');
+function renderTagDrop(prefix){
+  const q=prefix.toLowerCase();
+  const list=allTags.filter(t=>t.name.toLowerCase().includes(q));
+  tagDrop.innerHTML=list.length
+    ? list.map(t=>'<button onclick="setTag(\''+esc(t.name)+'\')"><span>#'+esc(t.name)+'</span><span class="n">'+t.count+'</span></button>').join('')
+    : '<div style="padding:10px;color:var(--muted);font-size:13px">当前库暂无匹配标签</div>';
+  tagDrop.classList.add('show');
+}
+searchEl.addEventListener('input',e=>{
+  const val=e.target.value;
+  if(val.startsWith('#')) renderTagDrop(val.slice(1).trim()); else tagDrop.classList.remove('show');
+  clearTimeout(searchTimer);
+  searchTimer=setTimeout(()=>{ view.tag=''; view.date=''; view.refby=''; view.q=val.trim(); syncNav(); load(); },220);
+});
+searchEl.addEventListener('focus',()=>{ if(searchEl.value.startsWith('#')) renderTagDrop(searchEl.value.slice(1).trim()); });
+document.addEventListener('click',e=>{ if(!e.target.closest('.searchWrap')) tagDrop.classList.remove('show'); });
+addEventListener('keydown',e=>{
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){ e.preventDefault(); searchEl.focus(); }
+  if(e.key==='Escape'){ $('#syncModal').classList.remove('open'); $('#vaultModal').classList.remove('open'); tagDrop.classList.remove('show'); }
+});
+
+/* Vault Manager */
+async function openVaultModal(){
+  armedDeletePath=null;
+  const r=await (await fetch('/api/vaults')).json();
+  const list=r.vaults||[];
+  $('#vaultList').innerHTML=list.map(v=>{
+    const badges=[];
+    if(v.current) badges.push('<span class="badge b-added">当前</span>');
+    if(v.missing) badges.push('<span class="badge b-conflict">路径失效</span>');
+    if(v.readOnly) badges.push('<span class="badge b-skipped">只读</span>');
+    if(v.duplicateCopy) badges.push('<span class="badge b-conflict">同库副本</span>');
+    const delArmed=(armedDeletePath===v.path);
+    const ep=esc(v.path.replace(/\\/g,'\\\\'));
+    return '<div class="vItem'+(v.current?' cur':'')+'">'
+      +'<div class="vItemTop"><span class="vItemName">'+esc(v.name)+'</span>'+badges.join('')
+      +'<span style="color:var(--muted);font-size:12px;margin-left:auto">'+(v.missing?'-':v.count+' 条笔记')+'</span></div>'
+      +'<div class="vItemPath">'+esc(v.path)+'</div>'
+      +'<div class="btnRow">'
+      +(!v.current && !v.missing?'<button class="pill primary" onclick="switchVault(\''+ep+'\')">切换</button>':'')
+      +(v.missing?'<button class="pill primary" onclick="relocateVault(\''+ep+'\')">重新定位</button>':'')
+      +(v.duplicateCopy?'<button class="pill" onclick="forkVault(\''+ep+'\')">另存为新库</button>':'')
+      +(list.length>1?'<button class="pill" onclick="removeVault(\''+ep+'\')">移除</button>':'')
+      +(list.length>1 && !v.missing?'<button class="pill danger'+(delArmed?' armed':'')+'" onclick="deleteVault(\''+ep+'\',this)">'+(delArmed?'确认永久删除文件夹':'删除')+'</button>':'')
+      +'</div></div>';
+  }).join('');
+  if(r.defaultDir && !$('#newVaultParent').value) $('#newVaultParent').placeholder='默认：'+r.defaultDir;
+  $('#vaultModal').classList.add('open');
+}
+$('#vaultMgrBtn').onclick=()=>{ closeDrawer(); openVaultModal(); };
+$('#vaultClose').onclick=()=>$('#vaultModal').classList.remove('open');
+$('#vaultModal').addEventListener('click',e=>{ if(e.target.id==='vaultModal') $('#vaultModal').classList.remove('open'); });
+
+async function pickDirectory(targetInputId, title){
+  if(window.PlainoteNative && window.PlainoteNative.pickDirectory){
+    window._pickCallback=(p)=>{ if(p) $(targetInputId).value=p; };
+    window.PlainoteNative.pickDirectory(title||'选择文件夹');
+    return;
+  }
+  const r=await (await fetch('/api/pick-dir',{method:'POST',body:JSON.stringify({title})})).json();
+  if(r.error){ toast(r.error); return; }
+  if(r.path) $(targetInputId).value=r.path;
+}
+$('#pickNewParentBtn').onclick=()=>pickDirectory('#newVaultParent','选择新库的父文件夹');
+$('#pickOpenBtn').onclick=()=>pickDirectory('#openVaultPath','选择已有的 Plainote 库文件夹');
+
+$('#createVaultBtn').onclick=async()=>{
+  const name=$('#newVaultName').value.trim(), parentDir=$('#newVaultParent').value.trim();
+  if(!name){ toast('请输入库名'); return; }
+  const r=await (await fetch('/api/vaults/create',{method:'POST',body:JSON.stringify({name,parentDir})})).json();
+  if(r.error){ toast(r.error); return; }
+  $('#newVaultName').value=''; $('#vaultModal').classList.remove('open');
+  view={filter:'',date:'',tag:'',q:'',refby:'',limit:100}; openMonths.clear(); syncNav();
+  toast('已创建并切换到：'+r.name); load();
+};
+$('#openVaultBtn').onclick=async()=>{
+  const path=$('#openVaultPath').value.trim();
+  if(!path){ toast('请输入或选择文件夹路径'); return; }
+  const r=await (await fetch('/api/vaults/open',{method:'POST',body:JSON.stringify({path})})).json();
+  if(r.error){ toast(r.error); return; }
+  $('#openVaultPath').value=''; $('#vaultModal').classList.remove('open');
+  view={filter:'',date:'',tag:'',q:'',refby:'',limit:100}; openMonths.clear(); syncNav();
+  toast('已打开库：'+r.name); load();
+};
+$('#importZipVaultBtn').onclick=()=>$('#importZipVaultFile').click();
+$('#importZipVaultFile').addEventListener('change',async e=>{
+  const f=e.target.files[0]; if(!f) return; e.target.value='';
+  const name=prompt('输入新库名称：', f.name.replace(/\.zip$/i,''));
+  if(!name) return;
+  const fd=new FormData(); fd.append('file',f); fd.append('name',name);
+  const r=await (await fetch('/api/vaults/import-zip',{method:'POST',body:fd})).json();
+  if(r.error){ toast(r.error); return; }
+  $('#vaultModal').classList.remove('open');
+  view={filter:'',date:'',tag:'',q:'',refby:'',limit:100}; openMonths.clear(); syncNav();
+  toast('已导入为新库：'+r.name+'（'+r.report.added+' 条）'); load();
+});
+
+async function switchVault(path){
+  const r=await (await fetch('/api/vaults/switch',{method:'POST',body:JSON.stringify({path})})).json();
+  if(r.error){ toast(r.error); return; }
+  $('#vaultModal').classList.remove('open');
+  view={filter:'',date:'',tag:'',q:'',refby:'',limit:100}; openMonths.clear(); syncNav();
+  toast('已切换到：'+r.name); load();
+}
+async function forkVault(path){
+  const name=prompt('输入新库名称（将签发独立 vaultId）：');
+  if(name===null) return;
+  const r=await (await fetch('/api/vaults/fork',{method:'POST',body:JSON.stringify({path,name})})).json();
+  if(r.error){ toast(r.error); return; }
+  toast('已另存为独立新库'); openVaultModal(); load();
+}
+async function relocateVault(oldPath){
+  let newPath='';
+  if(window.PlainoteNative && window.PlainoteNative.pickDirectory){
+    window._pickCallback=async(p)=>{
+      if(!p) return;
+      const r=await (await fetch('/api/vaults/relocate',{method:'POST',body:JSON.stringify({oldPath,newPath:p})})).json();
+      if(r.error) toast(r.error); else { toast('已重新定位'); openVaultModal(); load(); }
+    };
+    window.PlainoteNative.pickDirectory('选择移动后的库文件夹');
+    return;
+  }
+  const pr=await (await fetch('/api/pick-dir',{method:'POST',body:JSON.stringify({title:'选择移动后的库文件夹'})})).json();
+  newPath=pr.path||prompt('输入新的文件夹路径：')||'';
+  if(!newPath) return;
+  const r=await (await fetch('/api/vaults/relocate',{method:'POST',body:JSON.stringify({oldPath,newPath})})).json();
+  if(r.error){ toast(r.error); return; }
+  toast('已重新定位'); openVaultModal(); load();
+}
+async function removeVault(path){
+  const r=await (await fetch('/api/vaults/remove',{method:'POST',body:JSON.stringify({path})})).json();
+  if(r.error){ toast(r.error); return; }
+  toast('已从列表移除（磁盘文件未删）'); openVaultModal(); load();
+}
+async function deleteVault(path, btn){
+  if(armedDeletePath!==path){
+    armedDeletePath=path; btn.classList.add('armed'); btn.textContent='确认永久删除文件夹';
+    toast('再次点击将永久删除整个文件夹'); return;
+  }
+  const r=await (await fetch('/api/vaults/delete',{method:'POST',body:JSON.stringify({path})})).json();
+  if(r.error){ toast(r.error); return; }
+  armedDeletePath=null; toast('已永久删除库文件夹'); openVaultModal(); load();
+}
+
+/* Sync Modal (WebDAV + Manual) */
+document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('on',x===b));
+  document.querySelectorAll('.tabPane').forEach(p=>p.classList.toggle('on',p.id==='pane-'+b.dataset.tab));
+});
+
+async function openSyncModal(){
+  const r=await (await fetch('/api/sync/config')).json();
+  if(!r.error){
+    const c=r.config||{};
+    $('#wdUrl').value=c.webdavUrl||'';
+    $('#wdPath').value=c.remotePath||('/Plainote/'+(r.vaultName||'我的想法'));
+    $('#wdUser').value=c.webdavUser||'';
+    $('#wdPass').value='';
+    $('#wdAuto').checked=!!c.autoSync;
+    $('#wdDelay').value=c.syncDelaySec||15;
+    $('#pwdSavedHint').textContent=r.hasPassword?'（本机已保存）':'（未设置）';
+    if(r.status && r.status.lastError){
+      $('#syncOut').innerHTML='<div class="syncBox warn">上次同步出错：'+esc(r.status.lastError)+'</div>';
+    }else if(r.status && r.status.lastSummary){
+      $('#syncOut').innerHTML='<div class="syncBox">'+esc(r.status.lastSummary)+'</div>';
+    }else{
+      $('#syncOut').innerHTML='';
+    }
+  }
+  $('#syncModal').classList.add('open');
+}
+$('#syncBtn').onclick=openSyncModal;
+$('#syncClose').onclick=()=>$('#syncModal').classList.remove('open');
+$('#syncModal').addEventListener('click',e=>{ if(e.target.id==='syncModal') $('#syncModal').classList.remove('open'); });
+
+function applyPreset(kind){
+  const vname=(stateData && stateData.vault && stateData.vault.name)||'我的想法';
+  if(kind==='nutstore'){
+    $('#wdUrl').value='https://dav.jianguoyun.com/dav/';
+    $('#wdPath').value='/Plainote/'+vname;
+    toast('已填入坚果云预设，请填写邮箱与应用密码');
+  }else if(kind==='synology'){
+    $('#wdUrl').value='https://你的NAS地址:5006/';
+    $('#wdPath').value='/Plainote/'+vname;
+    toast('请替换成你的群晖 WebDAV 地址和端口');
+  }else if(kind==='nextcloud'){
+    $('#wdUrl').value='https://你的域名/remote.php/dav/files/用户名/';
+    $('#wdPath').value='/Plainote/'+vname;
+    toast('请替换成你的 Nextcloud WebDAV 地址');
+  }
+}
+
+function readWebDAVForm(){
+  return {
+    syncProvider: $('#wdUrl').value.trim() ? 'webdav' : '',
+    webdavUrl: $('#wdUrl').value.trim(),
+    remotePath: $('#wdPath').value.trim(),
+    webdavUser: $('#wdUser').value.trim(),
+    webdavPassword: $('#wdPass').value,
+    autoSync: $('#wdAuto').checked,
+    syncDelaySec: parseInt($('#wdDelay').value,10)||15
+  };
+}
+async function saveWebDAVConfig(silent){
+  const r=await (await fetch('/api/sync/config',{method:'POST',body:JSON.stringify(readWebDAVForm())})).json();
+  if(r.error){ toast(r.error); return false; }
+  $('#wdPass').value='';
+  $('#pwdSavedHint').textContent=r.hasPassword?'（本机已保存）':'（未设置）';
+  if(!silent) toast('WebDAV 配置已保存');
+  load('stay');
+  return true;
+}
+$('#wdSaveBtn').onclick=()=>saveWebDAVConfig(false);
+
+$('#wdTestBtn').onclick=async()=>{
+  $('#syncOut').innerHTML='<div class="syncBox">正在测试 WebDAV 连接…</div>';
+  const r=await (await fetch('/api/sync/test',{method:'POST',body:JSON.stringify(readWebDAVForm())})).json();
+  if(r.error){
+    $('#syncOut').innerHTML='<div class="syncBox warn">连接失败：'+esc(r.error)+'</div>';
+    return;
+  }
+  $('#syncOut').innerHTML='<div class="syncBox">✅ '+esc(r.message)+(r.supportsIfMatch?'（支持 If-Match 条件写）':'（坚果云兼容模式：清单版本复查）')+'</div>';
+};
+
+$('#wdPreviewBtn').onclick=async()=>{
+  if(!await saveWebDAVConfig(true)) return;
+  $('#syncOut').innerHTML='<div class="syncBox">正在读取远端清单并计算差异…</div>';
+  const r=await (await fetch('/api/sync/preview',{method:'POST',body:JSON.stringify(readWebDAVForm())})).json();
+  if(r.error){
+    $('#syncOut').innerHTML='<div class="syncBox warn">预览失败：'+esc(r.error)+'</div>';
+    return;
+  }
+  const warnCls=r.vaultMismatch?' warn':'';
+  const force=r.vaultMismatch?'true':'false';
+  let btns='<div class="btnRow">'
+    +'<button class="pill primary" onclick="runSync(\'merge\','+force+')">消息级合并（推荐）</button>'
+    +'<button class="pill" onclick="runSync(\'keep_local\','+force+')">保留本地并覆盖远端</button>'
+    +(!r.remoteEmpty?'<button class="pill danger" onclick="runSync(\'use_remote\','+force+')">用远端覆盖本地</button>':'')
+    +'</div>';
+  $('#syncOut').innerHTML='<div class="syncBox'+warnCls+'">'
+    +'<div><b>差异预览</b>：'+esc(r.summary)+'</div>'
+    +'<div style="font-size:12.5px;color:var(--muted)">本地 '+r.localDays+' 天 · 远端 '+r.remoteDays+' 天 · 预计上传 '+r.toUpload+' / 拉取 '+r.toDownload+' / 合并 '+r.toMerge+'</div>'
+    +btns+'</div>';
+};
+
+async function runSync(mode, forceVaultMismatch){
+  if(!await saveWebDAVConfig(true)) return;
+  $('#syncOut').innerHTML='<div class="syncBox">正在同步，请稍候…</div>';
+  const r=await (await fetch('/api/sync/run',{method:'POST',body:JSON.stringify({mode:mode||'merge',forceVaultMismatch:!!forceVaultMismatch})})).json();
+  if(r.error){
+    $('#syncOut').innerHTML='<div class="syncBox warn">同步失败：'+esc(r.error)+'</div>';
+    load('stay');
+    return;
+  }
+  let extra='';
+  if(r.snapshotPath) extra+='<div style="font-size:12px;color:var(--muted)">同步前本地快照已保存：'+esc(r.snapshotPath)+'</div>';
+  if(r.items && r.items.length) extra+=r.items.map(itemHtml).join('');
+  $('#syncOut').innerHTML='<div class="syncBox">✅ '+esc(r.summary)+extra+'</div>';
+  toast(r.noOp?'已是最新':'同步完成');
+  load('stay');
+}
+$('#wdSyncBtn').onclick=()=>runSync('merge',false);
+
+/* Manual Zip Lab */
+$('#exportBtn').onclick=()=>{
+  if(window.PlainoteNative && window.PlainoteNative.exportZip){
+    window.PlainoteNative.exportZip('/api/export');
+  }else{
+    location.href='/api/export'; toast('备份 zip 已开始下载');
+  }
+};
+$('#importBtn').onclick=()=>$('#importFile').click();
+$('#importFile').addEventListener('change',async e=>{
+  const f=e.target.files[0]; if(!f) return; e.target.value='';
+  const fd=new FormData(); fd.append('file',f);
+  const r=await (await fetch('/api/import',{method:'POST',body:fd})).json();
+  if(r.error){ toast(r.error); return; }
+  $('#labOut').innerHTML='<p>导入合并完成：<b>新增 '+r.added+'</b> 条，更新 '+r.updated+' 条，跳过相同 '+r.skipped+' 条，<b>冲突 '+r.conflicts+'</b> 条（本地保留，副本在 conflicts/），忽略其他文件 '+r.ignored+' 个。</p>'
+    +(r.items||[]).filter(i=>i.action!=='skipped').map(itemHtml).join('');
+  load();
+});
+function itemHtml(i){
+  const label={added:'新增',updated:'更新',skipped:'跳过',conflict:'冲突',deleted:'删除'}[i.action]||i.action;
+  let h='<div class="item"><span class="badge b-'+i.action+'">'+label+'</span><code>'+i.date+' · id:'+i.id+'</code>';
+  if(i.action==='conflict') h+='<div>本地：'+esc(i.local||'')+'</div><div>对方：'+esc(i.incoming||'')+'</div>';
+  else if(i.incoming) h+='<div>'+esc(i.incoming)+'</div>';
+  return h+'</div>';
+}
+$('#simBtn').onclick=async()=>{
+  const r=await (await fetch('/api/simulate',{method:'POST',body:'{}'})).json();
+  if(r.error){ toast(r.error); return; }
+  const c={added:0,skipped:0,conflict:0};
+  (r.items||[]).forEach(i=>c[i.action]=(c[i.action]||0)+1);
+  $('#labOut').innerHTML='<p>分叉模拟预览：新增 '+c.added+' 条，相同跳过 '+c.skipped+' 条，<b>冲突 '+c.conflict+' 条</b>。真实数据未改动。</p>'
+    +(r.items||[]).filter(i=>i.action!=='skipped').map(itemHtml).join('');
+};
+$('#rawBtn').onclick=async()=>{
+  const t=await (await fetch('/api/raw')).text();
+  $('#labOut').innerHTML='<p>今日 Markdown 原文：</p><pre class="rawPre">'+esc(t||'(今天还没有笔记)')+'</pre>';
+};
+
+/* Android native share hook */
+window.plainoteReceiveShare=async function(text){
+  text=(text||'').trim(); if(!text) return;
+  const r=await (await fetch('/api/messages',{method:'POST',body:JSON.stringify({text})})).json();
+  if(r.error){ toast('接收分享失败：'+r.error); return; }
+  toast('已接收分享并记入今天'); load();
+};
+window.plainoteOnDirPicked=function(path){
+  if(window._pickCallback){ const cb=window._pickCallback; window._pickCallback=null; cb(path); }
+};
+
+function connectSSE(){
+  try{
+    const es=new EventSource('/api/events');
+    es.addEventListener('reload',()=>{
+      if(!document.querySelector('#stream textarea')) load('stay');
+    });
+    es.onerror=()=>{ es.close(); setTimeout(connectSSE, 3000); };
+  }catch(_){}
+}
+
+load().then(()=>{ connectSSE(); if(window.innerWidth>820) input.focus(); });
+</script>
+</body>
+</html>
