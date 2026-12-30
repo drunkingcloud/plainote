@@ -12,20 +12,23 @@ Plainote 使用 **Go 零依赖共享核心**，将每天的笔记直接保存为
 
 ## AI 客户端接入（MCP Server）
 
-在 Claude Desktop / Cursor / Windsurf 等支持 MCP 的客户端中添加：
+在 Claude Desktop / Claude Code / Cursor / Windsurf / Command Code 等支持 MCP 的客户端中添加（将路径替换为本机实际存放的 Release 文件路径）：
 
 ```json
 {
   "mcpServers": {
     "plainote": {
-      "command": "C:\\Path\\To\\Plainote.exe",
+      "type": "stdio",
+      "command": "C:\\Path\\To\\Plainote-windows-amd64.exe",
       "args": ["-mcp"]
     }
   }
 }
 ```
 
-> 如需纯只读检索模式，将 `args` 改为 `["-mcp", "-read-only"]`。
+- **只读模式**：若只需 AI 检索而不允许写入，将 `args` 改为 `["-mcp", "-read-only"]`。
+- **CLI 添加提示**：部分支持命令行添加 MCP 的客户端在使用 `add ... -- <exe> -mcp` 时可能会把 `-mcp` 当作自身选项吞掉，建议优先直接编辑 JSON 配置（无 UTF-8 BOM）或使用 `add-json`。
+- **连通验证**：可先运行 `Plainote-windows-amd64.exe -h` 核对参数；向 `-mcp` 进程 `stdin` 发送 JSON-RPC `initialize` → `notifications/initialized` → `tools/list`，预期返回 `serverInfo.name = "Plainote"` 与 12 个安全白名单工具（`-read-only` 模式下为 4 个只读工具）。
 
 ## 核心文档
 
