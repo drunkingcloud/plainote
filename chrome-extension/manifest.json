@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Plainote 网页划词剪藏",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "划选网页文本，一键导入本地 Plainote 作为纯文本笔记。",
   "icons": {
     "16": "icons/icon16.png",

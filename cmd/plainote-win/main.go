@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"net"
@@ -80,11 +81,12 @@ func listenLocal(preferredPort int) (net.Listener, error) {
 }
 
 func main() {
-	core.CleanupOldBinary()
 	vaultFlag := flag.String("vault", "", "可选：直接打开指定笔记库文件夹路径")
 	dataDirFlag := flag.String("data-dir", "", "可选：全局配置目录（默认 %APPDATA%/Plainote）")
 	portFlag := flag.Int("port", 0, "可选：指定本机监听端口（默认优先 19527-19531，冲突时自动顺延）")
 	noOpen := flag.Bool("no-open", false, "不自动打开浏览器")
+	mcpFlag := flag.Bool("mcp", false, "以内置 MCP Server（JSON-RPC 2.0 stdio）模式运行，仅暴露安全白名单操作")
+	readOnlyFlag := flag.Bool("read-only", false, "配合 -mcp 使用：仅暴露只读检索工具，拒绝所有写操作")
 	flag.Parse()
 
 	dataDir := *dataDirFlag
@@ -98,17 +100,6 @@ func main() {
 	}
 	_ = os.MkdirAll(dataDir, 0755)
 
-	instanceFile := filepath.Join(dataDir, "instance.url")
-	if *vaultFlag == "" {
-		if existingURL, ok := checkExistingInstance(instanceFile); ok {
-			fmt.Println("检测到 Plainote 已在运行，直接打开界面：", existingURL)
-			if !*noOpen {
-				openBrowser(existingURL)
-			}
-			return
-		}
-	}
-
 	exe, _ := os.Executable()
 	defaultParent := filepath.Dir(exe)
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
@@ -117,6 +108,40 @@ func main() {
 	defaultVault := *vaultFlag
 	if defaultVault == "" {
 		defaultVault = filepath.Join(defaultParent, "我的想法")
+	}
+
+	instanceFile := filepath.Join(dataDir, "instance.url")
+
+	if *mcpFlag {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		mcpSrv := core.NewMCPServer(core.MCPOptions{
+			DataDir:          dataDir,
+			DefaultVaultDir:  defaultVault,
+			ExplicitVaultDir: *vaultFlag,
+			DevicePrefix:     "win",
+			Platform:         runtime.GOOS,
+			InstanceFile:     instanceFile,
+			ReadOnly:         *readOnlyFlag,
+		})
+		defer mcpSrv.Close()
+		if err := mcpSrv.Serve(ctx, os.Stdin, os.Stdout); err != nil && err != context.Canceled {
+			fmt.Fprintln(os.Stderr, "Plainote MCP error:", err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	core.CleanupOldBinary()
+
+	if *vaultFlag == "" {
+		if existingURL, ok := checkExistingInstance(instanceFile); ok {
+			fmt.Println("检测到 Plainote 已在运行，直接打开界面：", existingURL)
+			if !*noOpen {
+				openBrowser(existingURL)
+			}
+			return
+		}
 	}
 
 	mgr, err := core.NewVaultManager(dataDir, defaultVault, "win")

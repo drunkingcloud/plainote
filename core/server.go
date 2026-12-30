@@ -144,6 +144,57 @@ func (s *Server) resolveVault(r *http.Request) (*Vault, string, bool) {
 	return v, VaultKey(v.Dir), fallback
 }
 
+func (s *Server) resolveVaultStrict(r *http.Request) (*Vault, string, bool, error) {
+	reqKey := strings.TrimSpace(r.URL.Query().Get("v"))
+	if reqKey == "" {
+		reqKey = strings.TrimSpace(r.Header.Get("X-Plainote-Vault"))
+	}
+	v, fallback := s.Mgr.Resolve(reqKey)
+	if v == nil {
+		return nil, "", fallback, fmt.Errorf("没有可用的笔记库")
+	}
+	if r.Header.Get("X-Plainote-Strict-Vault") == "1" && reqKey != "" && fallback {
+		return nil, "", true, fmt.Errorf("指定的目标笔记库不存在或已失效")
+	}
+	return v, VaultKey(v.Dir), fallback, nil
+}
+
+func isValidDateStr(s string) bool {
+	if len(s) != 10 {
+		return false
+	}
+	_, err := time.Parse("2006-01-02", s)
+	return err == nil
+}
+
+func toggleFirstTodo(text string) string {
+	lines := strings.Split(text, "\n")
+	for _, pair := range [][2]string{{"- [ ]", "- [x]"}, {"- [x]", "- [ ]"}, {"- [X]", "- [ ]"}} {
+		inFence := false
+		var fenceChar byte
+		for i, line := range lines {
+			trimmed := strings.TrimSpace(line)
+			if ok, ch := isFenceLine(trimmed); ok {
+				if !inFence {
+					inFence = true
+					fenceChar = ch
+				} else if ch == fenceChar {
+					inFence = false
+				}
+				continue
+			}
+			if inFence || strings.HasPrefix(trimmed, ">") {
+				continue
+			}
+			if strings.Contains(line, pair[0]) {
+				lines[i] = strings.Replace(line, pair[0], pair[1], 1)
+				return strings.Join(lines, "\n")
+			}
+		}
+	}
+	return text
+}
+
 func (s *Server) getOrCreateCtrlLocked(vaultKey string) *vaultSyncCtrl {
 	c, ok := s.syncCtrls[vaultKey]
 	if !ok {
@@ -407,9 +458,9 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) state(w http.ResponseWriter, r *http.Request) {
-	v, key, fallback := s.resolveVault(r)
-	if v == nil {
-		jsonOut(w, 500, map[string]string{"error": "没有打开的库"})
+	v, key, fallback, err := s.resolveVaultStrict(r)
+	if err != nil {
+		jsonOut(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
 	v.Refresh()
@@ -599,13 +650,25 @@ func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, 405, map[string]string{"error": "仅支持 POST"})
 		return
 	}
-	v, key, _ := s.resolveVault(r)
+	v, key, _, err := s.resolveVaultStrict(r)
+	if err != nil {
+		jsonOut(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
 	var body struct {
 		Text  string `json:"text"`
 		RefID string `json:"refId"`
+		Date  string `json:"date"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
-	msg, err := v.AppendMessage(time.Now().Format("2006-01-02"), body.Text, body.RefID, time.Now().UnixMilli())
+	date := strings.TrimSpace(body.Date)
+	if date == "" {
+		date = time.Now().Format("2006-01-02")
+	} else if !isValidDateStr(date) {
+		jsonOut(w, 400, map[string]string{"error": "日期格式无效，应为 yyyy-MM-dd"})
+		return
+	}
+	msg, err := v.AppendMessage(date, body.Text, body.RefID, time.Now().UnixMilli())
 	if err != nil {
 		jsonOut(w, 400, map[string]string{"error": err.Error()})
 		return
@@ -631,8 +694,11 @@ func (s *Server) messageAction(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
 
-	v, key, _ := s.resolveVault(r)
-	var err error
+	v, key, _, err := s.resolveVaultStrict(r)
+	if err != nil {
+		jsonOut(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
 	switch act {
 	case "trash":
 		err = v.MutateMessage(id, func(m *Message) error {
@@ -649,32 +715,7 @@ func (s *Server) messageAction(w http.ResponseWriter, r *http.Request) {
 		})
 	case "toggle-todo":
 		err = v.MutateMessage(id, func(m *Message) error {
-			lines := strings.Split(m.Text, "\n")
-			inFence := false
-			var fenceChar byte
-			for _, pair := range [][2]string{{"- [ ]", "- [x]"}, {"- [x]", "- [ ]"}, {"- [X]", "- [ ]"}} {
-				inFence = false
-				for i, line := range lines {
-					trimmed := strings.TrimSpace(line)
-					if ok, ch := isFenceLine(trimmed); ok {
-						if !inFence {
-							inFence = true
-							fenceChar = ch
-						} else if ch == fenceChar {
-							inFence = false
-						}
-						continue
-					}
-					if inFence || strings.HasPrefix(trimmed, ">") {
-						continue
-					}
-					if strings.Contains(line, pair[0]) {
-						lines[i] = strings.Replace(line, pair[0], pair[1], 1)
-						m.Text = strings.Join(lines, "\n")
-						return nil
-					}
-				}
-			}
+			m.Text = toggleFirstTodo(m.Text)
 			return nil
 		})
 	case "edit":
@@ -828,7 +869,11 @@ func (s *Server) syncPreview(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) syncRun(w http.ResponseWriter, r *http.Request) {
-	v, _, _ := s.resolveVault(r)
+	v, _, _, err := s.resolveVaultStrict(r)
+	if err != nil {
+		jsonOut(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
 	var body struct {
 		Mode               string `json:"mode"`
 		ForceVaultMismatch bool   `json:"forceVaultMismatch"`
@@ -1000,7 +1045,11 @@ func (s *Server) pickDir(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) exportZip(w http.ResponseWriter, r *http.Request) {
-	v, _, _ := s.resolveVault(r)
+	v, _, _, err := s.resolveVaultStrict(r)
+	if err != nil {
+		jsonOut(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
 	safeName := regexp.MustCompile(`[^\p{L}\p{N}_\-]+`).ReplaceAllString(v.Meta.Name, "_")
 	if safeName == "" {
 		safeName = "Plainote"
@@ -1048,7 +1097,11 @@ func (s *Server) raw(w http.ResponseWriter, r *http.Request) {
 	if !regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`).MatchString(date) {
 		date = time.Now().Format("2006-01-02")
 	}
-	v, _, _ := s.resolveVault(r)
+	v, _, _, err := s.resolveVaultStrict(r)
+	if err != nil {
+		jsonOut(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	_, _ = w.Write([]byte(v.RawDay(date)))
 }

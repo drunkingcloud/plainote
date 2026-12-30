@@ -4,6 +4,19 @@
 
 ---
 
+## v0.9.0（2026-12-30）— `tag: v0.9.0` / Android `versionCode=9`
+
+### 新增：内置零依赖 MCP Server（`-mcp`，AI 安全接入）
+- **纯 Go 零依赖 MCP 协议实现（`core/mcp.go`）**：基于 JSON-RPC 2.0 over stdio，复用单文件二进制启动（`Plainote.exe -mcp`），支持 `-read-only` 纯只读模式。
+- **双模自动适配**：自动探测本地 `instance.url`——桌面版在线时通过 `X-Plainote-Strict-Vault: 1` 联动运行中实例（实时 SSE 刷新 + 自动触发 WebDAV 防抖同步 + 单写者无冲突），桌面版离线时自动降级直连 `core.VaultManager`。
+- **12 个安全白名单工具（彻底隔离高危操作）**：
+  - 只读（4）：`list_vaults`、`list_tags`、`search_notes`（支持关键词/标签/日期区间/回收站/待办筛选）、`get_day_raw`。
+  - 可逆安全写（8）：`add_note`、`edit_note`、`toggle_todo`、`trash_note`（仅软删）、`restore_note`、`export_backup`（默认输出至 `DataDir/backups`，支持 `outputDir`，`O_EXCL` 永不覆盖已有文件）、`create_vault`、`sync_now`（仅限安全三方 `merge` 合并同步）。
+  - 彻底屏蔽物理删库、清空回收站、读写 `secrets.json`/配对码、停用 E2EE、破坏性覆盖同步与自更新。
+- **严格护栏与回归测试（`core/mcp_test.go`）**：严格 `vaultKey` 校验禁止静默串库、Markdown 锚点/围栏/`#trash` 清洗、单条 256KB 上限；新增协议握手、离线全生命周期、只读拦截、在线代理与安全合并同步单测。
+
+---
+
 ## v0.8.0（2026-12-30）— `tag: v0.8.0` / Android `versionCode=8`
 
 ### 新增：Chrome 网页划词剪藏扩展（零配置直连本地）
