@@ -57,6 +57,7 @@ public class MainActivity extends Activity {
     private static final int REQ_EXPORT_ZIP = 1004;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private android.widget.FrameLayout rootContainer;
     private WebView webView;
     private Process coreProcess;
     private String serverUrl;
@@ -78,6 +79,8 @@ public class MainActivity extends Activity {
         super.onResume();
         if (serverUrl == null && hasAllFilesPermission()) {
             startCoreAndLoadUI();
+        } else if (pageLoaded && webView != null) {
+            webView.evaluateJavascript("window.plainoteOnResume && window.plainoteOnResume()", null);
         }
     }
 
@@ -370,7 +373,58 @@ public class MainActivity extends Activity {
             }
         });
 
-        setContentView(webView);
+        rootContainer = new android.widget.FrameLayout(this);
+        rootContainer.addView(webView, new android.widget.FrameLayout.LayoutParams(
+            android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+            android.widget.FrameLayout.LayoutParams.MATCH_PARENT
+        ));
+        rootContainer.setOnApplyWindowInsetsListener((v, insets) -> {
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets sys = insets.getInsets(
+                    android.view.WindowInsets.Type.systemBars() | android.view.WindowInsets.Type.displayCutout()
+                );
+                android.graphics.Insets ime = insets.getInsets(android.view.WindowInsets.Type.ime());
+                int bottom = Math.max(sys.bottom, ime.bottom);
+                v.setPadding(sys.left, sys.top, sys.right, bottom);
+                return android.view.WindowInsets.CONSUMED;
+            } else {
+                v.setPadding(
+                    insets.getSystemWindowInsetLeft(),
+                    insets.getSystemWindowInsetTop(),
+                    insets.getSystemWindowInsetRight(),
+                    insets.getSystemWindowInsetBottom()
+                );
+                return insets.consumeSystemWindowInsets();
+            }
+        });
+        setContentView(rootContainer);
+        applySystemBarTheme(false);
+        rootContainer.requestApplyInsets();
+    }
+
+    private void applySystemBarTheme(boolean dark) {
+        int bg = Color.parseColor(dark ? "#1E201C" : "#FBF9F4");
+        if (rootContainer != null) {
+            rootContainer.setBackgroundColor(bg);
+        }
+        getWindow().setStatusBarColor(bg);
+        getWindow().setNavigationBarColor(Color.parseColor(dark ? "#171814" : "#F4F1EA"));
+        if (Build.VERSION.SDK_INT >= 30) {
+            android.view.WindowInsetsController ctrl = getWindow().getInsetsController();
+            if (ctrl != null) {
+                int mask = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                    | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                ctrl.setSystemBarsAppearance(dark ? 0 : mask, mask);
+            }
+        } else {
+            int flags = getWindow().getDecorView().getSystemUiVisibility();
+            if (dark) {
+                flags &= ~android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            } else {
+                flags |= android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            }
+            getWindow().getDecorView().setSystemUiVisibility(flags);
+        }
     }
 
     private void deliverPendingShare() {
@@ -401,6 +455,11 @@ public class MainActivity extends Activity {
                 i.putExtra(Intent.EXTRA_TITLE, "Plainote-backup.zip");
                 startActivityForResult(i, REQ_EXPORT_ZIP);
             });
+        }
+
+        @JavascriptInterface
+        public void setThemeDark(boolean dark) {
+            mainHandler.post(() -> applySystemBarTheme(dark));
         }
 
         @JavascriptInterface

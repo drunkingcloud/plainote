@@ -86,3 +86,25 @@ func (s *SecretStore) HasE2EEPassword(vaultID string) bool {
 	defer s.mu.Unlock()
 	return s.data[vaultID].E2EEPassword != ""
 }
+
+// Migrate copies saved credentials from oldVaultID to newVaultID when adopting a remote vault identity.
+func (s *SecretStore) Migrate(oldVaultID, newVaultID string) error {
+	if oldVaultID == "" || newVaultID == "" || oldVaultID == newVaultID {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	oldSec, ok := s.data[oldVaultID]
+	if !ok {
+		return nil
+	}
+	cur := s.data[newVaultID]
+	if cur.WebDAVPassword == "" {
+		cur.WebDAVPassword = oldSec.WebDAVPassword
+	}
+	if cur.E2EEPassword == "" {
+		cur.E2EEPassword = oldSec.E2EEPassword
+	}
+	s.data[newVaultID] = cur
+	return s.saveLocked()
+}

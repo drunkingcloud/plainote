@@ -50,11 +50,9 @@ func NewVaultManager(dataDir, defaultVaultDir, devicePrefix string) (*VaultManag
 		if err := os.MkdirAll(defaultVaultDir, 0755); err != nil {
 			return nil, err
 		}
-		v, err := m.OpenVault(defaultVaultDir)
-		if err != nil {
+		if _, err := m.OpenVault(defaultVaultDir); err != nil {
 			return nil, err
 		}
-		v.SeedIfEmpty()
 		return m, nil
 	}
 
@@ -85,11 +83,9 @@ func NewVaultManager(dataDir, defaultVaultDir, devicePrefix string) (*VaultManag
 	if err := os.MkdirAll(defaultVaultDir, 0755); err != nil {
 		return nil, err
 	}
-	v, err := m.OpenVault(defaultVaultDir)
-	if err != nil {
+	if _, err := m.OpenVault(defaultVaultDir); err != nil {
 		return nil, err
 	}
-	v.SeedIfEmpty()
 	return m, nil
 }
 
@@ -292,6 +288,74 @@ func (m *VaultManager) ForkVault(path, newName string) (*Vault, error) {
 		return nil, err
 	}
 	return m.OpenVault(target)
+}
+
+// FindByVaultID returns the registered path of an existing local vault with the given vaultId, if any.
+func (m *VaultManager) FindByVaultID(vaultID string) (string, bool) {
+	if vaultID == "" {
+		return "", false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, e := range m.reg.Vaults {
+		if e.VaultID == vaultID {
+			if st, err := os.Stat(e.Path); err == nil && st.IsDir() {
+				return e.Path, true
+			}
+		}
+	}
+	return "", false
+}
+
+// AdoptVaultID aligns a local vault's vaultId to match an existing remote vault,
+// migrating device-local secrets and resetting stale sync-base so multi-device sync links cleanly.
+func (m *VaultManager) AdoptVaultID(vaultPath, newVaultID string, secrets *SecretStore) error {
+	newVaultID = strings.TrimSpace(newVaultID)
+	if newVaultID == "" {
+		return fmt.Errorf("无效的远端 vaultId")
+	}
+	target := cleanPath(vaultPath)
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	for _, e := range m.reg.Vaults {
+		if e.VaultID == newVaultID && !strings.EqualFold(cleanPath(e.Path), target) {
+			if st, err := os.Stat(e.Path); err == nil && st.IsDir() {
+				return fmt.Errorf("本机已存在该库（%s），请直接切换到该库，无需重复绑定", e.Path)
+			}
+		}
+	}
+
+	v, err := m.openOrReuseLocked(target)
+	if err != nil {
+		return err
+	}
+	if v.ReadOnly {
+		return fmt.Errorf("当前库为只读，无法对齐库身份")
+	}
+	oldID := v.Meta.VaultID
+	if oldID == newVaultID {
+		return nil
+	}
+	if secrets != nil {
+		if err := secrets.Migrate(oldID, newVaultID); err != nil {
+			return fmt.Errorf("迁移本机同步密码失败：%v", err)
+		}
+	}
+	v.Meta.VaultID = newVaultID
+	if err := v.saveMeta(); err != nil {
+		return err
+	}
+	// Reset stale sync-base so 3-way merge starts cleanly against the adopted remote
+	_ = v.SaveSyncBase(SyncBaseFile{DayHashes: map[string]string{}, Hashes: map[string]string{}})
+
+	for i := range m.reg.Vaults {
+		if strings.EqualFold(cleanPath(m.reg.Vaults[i].Path), target) {
+			m.reg.Vaults[i].VaultID = newVaultID
+		}
+	}
+	return m.saveRegistry()
 }
 
 func (m *VaultManager) ImportZipAsVault(parentDir, name string, zipBytes []byte) (*Vault, ImportReport, error) {

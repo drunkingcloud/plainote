@@ -42,6 +42,7 @@ type SyncPreview struct {
 	RemoteVaultName string `json:"remoteVaultName,omitempty"`
 	LocalVaultID    string `json:"localVaultId"`
 	VaultMismatch   bool   `json:"vaultMismatch"`
+	LocalEmpty      bool   `json:"localEmpty"`
 	LocalDays       int    `json:"localDays"`
 	RemoteDays      int    `json:"remoteDays"`
 	ToUpload        int    `json:"toUpload"`
@@ -54,6 +55,8 @@ type SyncPreview struct {
 type SyncOptions struct {
 	Mode               string // "merge" (default), "keep_local", "use_remote"
 	ForceVaultMismatch bool
+	AdoptRemoteVaultID bool
+	OnAdoptVaultID     func(newVaultID string) error
 	SnapshotDir        string // where to save pre-sync local zip snapshot
 }
 
@@ -147,6 +150,7 @@ func (e *SyncEngine) Preview(ctx context.Context) (*SyncPreview, error) {
 	p := &SyncPreview{
 		FirstTime:    sb.LastSyncAt == 0,
 		LocalVaultID: e.Vault.Meta.VaultID,
+		LocalEmpty:   len(localDays) == 0,
 		LocalDays:    len(localDays),
 	}
 
@@ -242,9 +246,16 @@ func (e *SyncEngine) syncOnce(ctx context.Context, opts SyncOptions) (*SyncResul
 		return nil, err
 	}
 
-	// Vault <-> Remote mapping guard
-	if rm != nil && rm.VaultID != "" && rm.VaultID != e.Vault.Meta.VaultID && !opts.ForceVaultMismatch {
-		return nil, fmt.Errorf("远端目录属于另一个库「%s」(%s)，已中止以防串库。请更换远端路径，或在预览中确认后再操作", rm.VaultName, rm.VaultID)
+	// Vault <-> Remote mapping guard (with automatic adoption for empty local vaults or explicit adopt)
+	if rm != nil && rm.VaultID != "" && rm.VaultID != e.Vault.Meta.VaultID {
+		if (len(localDays) == 0 || opts.AdoptRemoteVaultID) && opts.OnAdoptVaultID != nil {
+			if err := opts.OnAdoptVaultID(rm.VaultID); err != nil {
+				return nil, err
+			}
+			sb = e.Vault.LoadSyncBase()
+		} else if !opts.ForceVaultMismatch {
+			return nil, fmt.Errorf("远端目录属于库「%s」(%s)，与当前库身份不同。如果这就是同一个库，请点击「对齐身份并合并」；否则请更换远端路径以防串库", rm.VaultName, rm.VaultID)
+		}
 	}
 
 	// Ensure remote folders exist

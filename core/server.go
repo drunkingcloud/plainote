@@ -267,6 +267,16 @@ func (s *Server) runSyncForVault(ctx context.Context, v *Vault, opts SyncOptions
 		s.setSyncStatus(v, SyncStatus{State: "error", LastError: err.Error()})
 		return nil, err
 	}
+	if opts.OnAdoptVaultID == nil {
+		opts.OnAdoptVaultID = func(newVaultID string) error {
+			if err := s.Mgr.AdoptVaultID(v.Dir, newVaultID, s.Secrets); err != nil {
+				return err
+			}
+			s.clearCachedDEK(key)
+			s.broadcast(sseEvent{VaultKey: "*", Rev: v.Rev(), VaultsChanged: true})
+			return nil
+		}
+	}
 	engine := NewSyncEngine(v, tr)
 	res, err := engine.Sync(ctx, opts)
 	if err != nil {
@@ -320,6 +330,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/sync/test", s.syncTest)
 	mux.HandleFunc("/api/sync/preview", s.syncPreview)
 	mux.HandleFunc("/api/sync/run", s.syncRun)
+	mux.HandleFunc("/api/sync/auto-pull", s.syncAutoPull)
+	mux.HandleFunc("/api/sync/pair/export", s.pairExport)
+	mux.HandleFunc("/api/sync/pair/import", s.pairImport)
 	mux.HandleFunc("/api/e2ee/status", s.e2eeStatus)
 	mux.HandleFunc("/api/e2ee/enable", s.e2eeEnable)
 	mux.HandleFunc("/api/e2ee/unlock", s.e2eeUnlock)
@@ -805,6 +818,7 @@ func (s *Server) syncRun(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Mode               string `json:"mode"`
 		ForceVaultMismatch bool   `json:"forceVaultMismatch"`
+		AdoptRemoteVaultID bool   `json:"adoptRemoteVaultId"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
@@ -812,6 +826,7 @@ func (s *Server) syncRun(w http.ResponseWriter, r *http.Request) {
 	res, err := s.runSyncForVault(ctx, v, SyncOptions{
 		Mode:               body.Mode,
 		ForceVaultMismatch: body.ForceVaultMismatch,
+		AdoptRemoteVaultID: body.AdoptRemoteVaultID,
 		SnapshotDir:        filepath.Join(s.Mgr.DataDir, "snapshots"),
 	})
 	if err != nil {

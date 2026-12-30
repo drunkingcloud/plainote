@@ -362,6 +362,25 @@ h4{margin:4px 10px 4px;font-size:12px;color:var(--muted);font-weight:600;letter-
       </div>
 
       <div id="syncOut"></div>
+
+      <div class="vForm">
+        <div style="font-weight:650;font-size:14px">跨设备一键配对（电脑 ↔ 手机免手敲）</div>
+        <p>电脑配好后点「生成配对码」（已用 4 位临时 PIN 加密，可安全发到手机）；手机粘贴配对码并输入 4 位 PIN，1 秒自动对齐库身份、WebDAV 与端到端加密并开始同步。</p>
+        <div class="btnRow">
+          <button class="pill" id="pairExportBtn">生成同步配对码</button>
+          <button class="pill" id="pairImportToggleBtn">粘贴配对码接入已有库</button>
+        </div>
+        <div id="pairExportOut"></div>
+        <div id="pairImportBox" style="display:none;flex-direction:column;gap:8px;margin-top:4px">
+          <textarea class="vInput" id="pairCodeIn" rows="3" placeholder="粘贴 PLAINOTE-PAIR-1:... 加密配对码"></textarea>
+          <div class="vFormRow">
+            <input class="vInput" id="pairPinIn" placeholder="输入 4 位临时 PIN" style="max-width:160px;flex:none">
+            <input class="vInput" id="pairLocalNameIn" placeholder="本地库名（可选，留空沿用原名）">
+            <button class="pill primary" id="pairImportBtn">一键配对并同步</button>
+          </div>
+          <div id="pairImportOut"></div>
+        </div>
+      </div>
     </div>
 
     <div class="tabPane" id="pane-e2ee">
@@ -405,7 +424,17 @@ let replyTo=null, today='', composing=false, allTags=[], openMonths=new Set();
 let stateData=null, armedDeletePath=null;
 const drafts={}; // per-vault unsent composer draft
 
-if(localStorage.getItem('plainote-theme')==='dark') document.body.classList.add('dark');
+function syncNativeTheme(dark){
+  if(window.PlainoteNative && window.PlainoteNative.setThemeDark){
+    try{ window.PlainoteNative.setThemeDark(!!dark); }catch(_){}
+  }
+}
+if(localStorage.getItem('plainote-theme')==='dark'){
+  document.body.classList.add('dark');
+  syncNativeTheme(true);
+}else{
+  syncNativeTheme(false);
+}
 
 function apiUrl(path){
   if(!activeVaultKey) return path;
@@ -432,6 +461,7 @@ $('#backdrop').onclick=closeDrawer;
 $('#themeBtn').onclick=()=>{
   const dark=document.body.classList.toggle('dark');
   localStorage.setItem('plainote-theme', dark?'dark':'light');
+  syncNativeTheme(dark);
 };
 
 /* Quick Vault Switcher (1-tap switch + desktop open in new tab) */
@@ -615,7 +645,7 @@ async function load(keepScroll){
   const stream=$('#stream');
   const prevHeight=stream.scrollHeight, prevTop=stream.scrollTop;
   if(!st.messages.length){
-    stream.innerHTML='<div class="empty">暂无笔记<br>在下方写下第一条吧</div>';
+    stream.innerHTML='<div class="empty">暂无笔记<br>在下方写下第一条，或在右上角「同步」粘贴配对码接入已有云端库</div>';
     window._msgs={};
     return;
   }
@@ -1114,11 +1144,13 @@ $('#wdPreviewBtn').onclick=async()=>{
     return;
   }
   const warnCls=r.vaultMismatch?' warn':'';
-  const force=r.vaultMismatch?'true':'false';
+  const adopt=r.vaultMismatch?'true':'false';
   let btns='<div class="btnRow">'
-    +'<button class="pill primary" onclick="runSync(\'merge\','+force+')">消息级合并（推荐）</button>'
-    +'<button class="pill" onclick="runSync(\'keep_local\','+force+')">保留本地并覆盖远端</button>'
-    +(!r.remoteEmpty?'<button class="pill danger" onclick="runSync(\'use_remote\','+force+')">用远端覆盖本地</button>':'')
+    +(r.vaultMismatch
+      ? '<button class="pill primary" onclick="runSync(\'merge\',false,true)">确认是同一库：对齐身份并合并（推荐）</button>'
+      : '<button class="pill primary" onclick="runSync(\'merge\',false,false)">消息级合并（推荐）</button>')
+    +'<button class="pill" onclick="runSync(\'keep_local\','+adopt+','+adopt+')">保留本地并覆盖远端</button>'
+    +(!r.remoteEmpty?'<button class="pill danger" onclick="runSync(\'use_remote\','+adopt+','+adopt+')">用远端覆盖本地</button>':'')
     +'</div>';
   $('#syncOut').innerHTML='<div class="syncBox'+warnCls+'">'
     +'<div><b>差异预览</b>：'+esc(r.summary)+'</div>'
@@ -1126,12 +1158,19 @@ $('#wdPreviewBtn').onclick=async()=>{
     +btns+'</div>';
 };
 
-async function runSync(mode, forceVaultMismatch){
+async function runSync(mode, forceVaultMismatch, adoptRemoteVaultId){
   if(!await saveWebDAVConfig(true)) return;
   $('#syncOut').innerHTML='<div class="syncBox">正在同步，请稍候…</div>';
-  const r=await (await fetch(apiUrl('/api/sync/run'),{method:'POST',body:JSON.stringify({mode:mode||'merge',forceVaultMismatch:!!forceVaultMismatch})})).json();
+  const r=await (await fetch(apiUrl('/api/sync/run'),{method:'POST',body:JSON.stringify({
+    mode:mode||'merge',
+    forceVaultMismatch:!!forceVaultMismatch,
+    adoptRemoteVaultId:!!adoptRemoteVaultId
+  })})).json();
   if(r.error){
-    $('#syncOut').innerHTML='<div class="syncBox warn">同步失败：'+esc(r.error)+'</div>';
+    const canAdopt=r.error.includes('对齐身份并合并');
+    $('#syncOut').innerHTML='<div class="syncBox warn">同步失败：'+esc(r.error)
+      +(canAdopt?'<div class="btnRow"><button class="pill primary" onclick="runSync(\'merge\',false,true)">确认是同一库：对齐身份并合并</button></div>':'')
+      +'</div>';
     load('stay');
     return;
   }
@@ -1142,7 +1181,44 @@ async function runSync(mode, forceVaultMismatch){
   toast(r.noOp?'已是最新':'同步完成');
   load('stay');
 }
-$('#wdSyncBtn').onclick=()=>runSync('merge',false);
+$('#wdSyncBtn').onclick=()=>runSync('merge',false,false);
+
+/* Cross-device encrypted pairing code */
+$('#pairExportBtn').onclick=async()=>{
+  if(!await saveWebDAVConfig(true)) return;
+  $('#pairExportOut').innerHTML='<div class="syncBox">正在加密生成配对码…</div>';
+  const r=await (await fetch(apiUrl('/api/sync/pair/export'),{method:'POST',body:'{}'})).json();
+  if(r.error){ $('#pairExportOut').innerHTML='<div class="syncBox warn">'+esc(r.error)+'</div>'; return; }
+  window._lastPairCode=r.code;
+  $('#pairExportOut').innerHTML='<div class="syncBox">'
+    +'<div>🔑 临时配对 PIN：<b style="font-size:18px;letter-spacing:3px;color:var(--accent)">'+esc(r.pin)+'</b>（请勿与配对码发在同一条消息里）</div>'
+    +'<textarea class="vInput" readonly rows="3" style="font-family:ui-monospace,monospace;font-size:11.5px">'+esc(r.code)+'</textarea>'
+    +'<div class="btnRow"><button class="pill primary" onclick="copyPairCode()">复制加密配对码</button></div>'
+    +'</div>';
+};
+function copyPairCode(){
+  const c=window._lastPairCode||''; if(!c) return;
+  if(window.PlainoteNative && window.PlainoteNative.copyText){
+    window.PlainoteNative.copyText(c); toast('配对码已复制');
+  }else if(navigator.clipboard){
+    navigator.clipboard.writeText(c).then(()=>toast('配对码已复制'));
+  }
+}
+$('#pairImportToggleBtn').onclick=()=>{
+  const box=$('#pairImportBox');
+  box.style.display=(box.style.display==='none'||!box.style.display)?'flex':'none';
+};
+$('#pairImportBtn').onclick=async()=>{
+  const code=$('#pairCodeIn').value.trim(), pin=$('#pairPinIn').value.trim(), localName=$('#pairLocalNameIn').value.trim();
+  if(!code || !pin){ toast('请粘贴配对码并输入 4 位临时 PIN'); return; }
+  $('#pairImportOut').innerHTML='<div class="syncBox">正在解密配对码、对齐库身份并拉取笔记…</div>';
+  const r=await (await fetch('/api/sync/pair/import',{method:'POST',body:JSON.stringify({code,pin,localName})})).json();
+  if(r.error){ $('#pairImportOut').innerHTML='<div class="syncBox warn">'+esc(r.error)+'</div>'; return; }
+  $('#pairCodeIn').value=''; $('#pairPinIn').value=''; $('#pairLocalNameIn').value='';
+  $('#pairImportOut').innerHTML='<div class="syncBox">✅ '+esc(r.message)+'</div>';
+  toast('配对并同步完成：'+r.name);
+  if(r.key) switchToVaultKey(r.key, '');
+};
 
 /* Manual Zip Lab */
 $('#exportBtn').onclick=()=>{
@@ -1279,7 +1355,15 @@ function silentCheckUpdate(){
   }).catch(()=>{});
 }
 
-load().then(()=>{ connectSSE(); silentCheckUpdate(); if(window.innerWidth>820) input.focus(); });
+function triggerAutoPull(){
+  fetch(apiUrl('/api/sync/auto-pull'),{method:'POST',body:'{}'}).then(r=>r.json()).then(r=>{
+    if(r && r.ok && !r.noOp && !document.querySelector('#stream textarea')) load('stay');
+  }).catch(()=>{});
+}
+window.plainoteOnResume=triggerAutoPull;
+document.addEventListener('visibilitychange',()=>{ if(!document.hidden) triggerAutoPull(); });
+
+load().then(()=>{ connectSSE(); silentCheckUpdate(); triggerAutoPull(); if(window.innerWidth>820) input.focus(); });
 </script>
 </body>
 </html>

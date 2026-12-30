@@ -12,7 +12,7 @@ DIST_DIR="$ROOT_DIR/dist"
 KEYSTORE="${KEYSTORE_PATH:-$DIST_DIR/plainote-release.jks}"
 KEY_ALIAS="${KEY_ALIAS:-plainote}"
 KEY_PASS="${KEY_PASS:-plainote2026release}"
-APK_NAME="${APK_NAME:-Plainote-android-v0.7.0.apk}"
+APK_NAME="${APK_NAME:-Plainote-android-v0.7.1.apk}"
 
 rm -rf "$OUT_DIR"
 mkdir -p "$OUT_DIR/res_compiled" "$OUT_DIR/gen" "$OUT_DIR/classes" "$OUT_DIR/dex" "$OUT_DIR/apk_stage/lib" "$DIST_DIR"

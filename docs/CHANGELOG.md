@@ -4,6 +4,16 @@
 
 ---
 
+## v0.7.1（2026-12-30）— `tag: v0.7.1` / Android `versionCode=7`
+
+### 修复与体验大升级
+- **修复 Android 15 状态栏与导航栏重叠**：`MainActivity` 接入 `WindowInsets`（`systemBars() | displayCutout() | ime()`）安全区留白，并通过 `PlainoteNative.setThemeDark` 让状态栏/导航栏颜色与明暗主题联动。
+- **跨设备一键同步配对码（4 位临时 PIN 加密）**：电脑端生成 `PLAINOTE-PAIR-1:...` 密文配对码 + 4 位临时 PIN；手机粘贴配对码并输 PIN，1 秒自动对齐 `vaultId`、配置 WebDAV、解锁 E2EE 并完成首次拉取，告别手机手敲长地址和密码。
+- **解决双端默认库 `vaultId` 冲突**：新库启动不再往 `.md` 写假引导笔记（保持干净 0 条）；空库接入远端时自动采纳远端 `vaultId`（并自动迁移本机 `secrets.json` 密码），非空库提供一键「确认是同一库：对齐身份并合并」按钮。
+- **前台/启动自动拉取同步**：打开应用或切回前台自动静默检查同步（内置 30 秒每库冷却，尊重坚果云限流）。
+
+---
+
 ## v0.7.0（2026-12-30）— `tag: v0.7.0` / Android `versionCode=6`
 
 ### 新增：应用内一键升级 + GitHub Actions 自动发版
