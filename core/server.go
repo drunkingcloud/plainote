@@ -310,12 +310,26 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/favicon.png", serveFavicon)
 	mux.HandleFunc("/favicon.ico", serveFavicon)
 	mux.HandleFunc("/api/health", func(w http.ResponseWriter, r *http.Request) {
-		jsonOut(w, 200, map[string]any{"ok": true, "app": "Plainote", "platform": s.Opts.Platform})
+		resp := map[string]any{
+			"ok":       true,
+			"app":      "Plainote",
+			"version":  AppVersion,
+			"platform": s.Opts.Platform,
+		}
+		if v := s.Mgr.Current(); v != nil {
+			resp["currentVault"] = map[string]any{
+				"key":      VaultKey(v.Dir),
+				"name":     v.Meta.Name,
+				"readOnly": v.ReadOnly,
+			}
+		}
+		jsonOut(w, 200, resp)
 	})
 	mux.HandleFunc("/api/events", s.events)
 	mux.HandleFunc("/api/state", s.state)
 	mux.HandleFunc("/api/messages", s.postMessage)
 	mux.HandleFunc("/api/messages/", s.messageAction)
+	mux.HandleFunc("/api/clip", s.clipMessage)
 	mux.HandleFunc("/api/vaults", s.listVaults)
 	mux.HandleFunc("/api/vaults/create", s.createVault)
 	mux.HandleFunc("/api/vaults/open", s.openVault)
@@ -344,7 +358,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/import", s.importZip)
 	mux.HandleFunc("/api/simulate", s.simulate)
 	mux.HandleFunc("/api/raw", s.raw)
-	return mux
+	return s.withLocalSecurity(mux)
 }
 
 func jsonOut(w http.ResponseWriter, code int, data any) {

@@ -1,6 +1,6 @@
 # Plainote 问题追踪与迭代计划（ROADMAP）
 
-> 最后更新：2026-12-30（对应版本 v0.7.1）
+> 最后更新：2026-12-30（对应版本 v0.8.0）
 
 ---
 
@@ -17,6 +17,7 @@
 - [x] 上线 Joplin 风格按库端到端加密（AES-256-GCM + PBKDF2-600k + 主密钥分离 + 离线解密脚本）
 - [x] 上线 GitHub Releases + Actions 自动发版与 Windows/Android 双端应用内一键原地升级
 - [x] 修复 Android 15 状态栏重叠、上线 PIN 加密跨设备配对码、支持采纳远端 `vaultId` 与前台自动拉取
+- [x] 上线 Chrome 网页划词剪藏扩展（`chrome-extension/`）与本地固定端口发现、`/api/clip` 严格库路由与 Host/Origin 安全边界
 
 ---
 

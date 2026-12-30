@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Plainote 网页剪藏</title>
+  <style>
+    :root {
+      --bg: #ffffff;
+      --card: #f8fafc;
+      --text: #111827;
+      --muted: #6b7280;
+      --border: #e5e7eb;
+      --accent: #16a34a;
+      --accent-soft: #dcfce7;
+      --danger: #dc2626;
+      --danger-soft: #fee2e2;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #111827;
+        --card: #1f2937;
+        --text: #f9fafb;
+        --muted: #9ca3af;
+        --border: #374151;
+        --accent: #22c55e;
+        --accent-soft: rgba(34, 197, 94, 0.16);
+        --danger: #f87171;
+        --danger-soft: rgba(248, 113, 113, 0.16);
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      width: 310px;
+      margin: 0;
+      padding: 14px;
+      background: var(--bg);
+      color: var(--text);
+      font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 12px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 600;
+      font-size: 14px;
+    }
+    .brand img {
+      width: 22px;
+      height: 22px;
+      border-radius: 5px;
+    }
+    .status {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 500;
+      background: var(--danger-soft);
+      color: var(--danger);
+    }
+    .status.ok {
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      margin-bottom: 10px;
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .row + .row {
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+    }
+    .label-title {
+      font-weight: 500;
+    }
+    .label-sub {
+      font-size: 11.5px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .field {
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+    }
+    .field:first-child {
+      margin-top: 0;
+      padding-top: 0;
+      border-top: none;
+    }
+    .field label {
+      display: block;
+      font-size: 12px;
+      font-weight: 500;
+      margin-bottom: 5px;
+    }
+    select, input[type="text"] {
+      width: 100%;
+      padding: 6px 8px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 12.5px;
+      outline: none;
+    }
+    select:focus, input[type="text"]:focus {
+      border-color: var(--accent);
+    }
+    .switch {
+      position: relative;
+      display: inline-block;
+      width: 38px;
+      height: 22px;
+      flex: none;
+    }
+    .switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+    .slider {
+      position: absolute;
+      inset: 0;
+      border-radius: 999px;
+      background: #9ca3af;
+      cursor: pointer;
+      transition: background 0.16s;
+    }
+    .slider::before {
+      content: "";
+      position: absolute;
+      width: 16px;
+      height: 16px;
+      left: 3px;
+      top: 3px;
+      border-radius: 50%;
+      background: #ffffff;
+      transition: transform 0.16s;
+    }
+    .switch input:checked + .slider {
+      background: var(--accent);
+    }
+    .switch input:checked + .slider::before {
+      transform: translateX(16px);
+    }
+    .offline-hint {
+      display: none;
+      font-size: 12px;
+      color: var(--danger);
+      background: var(--danger-soft);
+      padding: 8px 10px;
+      border-radius: 8px;
+      margin-bottom: 10px;
+    }
+    .footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+    .link-btn {
+      background: none;
+      border: none;
+      padding: 0;
+      color: var(--accent);
+      font-size: 12px;
+      cursor: pointer;
+      font-weight: 500;
+    }
+    .link-btn:hover {
+      text-decoration: underline;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="brand">
+      <img src="icons/icon48.png" alt="Plainote" />
+      <span>Plainote 剪藏</span>
+    </div>
+    <span id="statusPill" class="status"><span class="dot"></span><span id="statusText">检测中…</span></span>
+  </div>
+
+  <div id="offlineHint" class="offline-hint">
+    未连接到本地 Plainote，请先启动桌面端 Plainote 后再试。
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <div>
+        <div class="label-title">开启划词快捷按钮</div>
+        <div class="label-sub">选中网页文本后在旁弹出导入按钮</div>
+      </div>
+      <label class="switch">
+        <input id="enabledToggle" type="checkbox" checked />
+        <span class="slider"></span>
+      </label>
+    </div>
+    <div class="row">
+      <div>
+        <div class="label-title">附带网页来源链接</div>
+        <div class="label-sub">末尾自动追加 [标题](URL)</div>
+      </div>
+      <label class="switch">
+        <input id="sourceToggle" type="checkbox" checked />
+        <span class="slider"></span>
+      </label>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="field">
+      <label for="vaultSelect">目标笔记库</label>
+      <select id="vaultSelect">
+        <option value="">跟随 Plainote 当前库</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="tagsInput">默认附加标签（可选，空格分隔）</label>
+      <input id="tagsInput" type="text" placeholder="例如：#资讯 或 资讯 灵感" />
+    </div>
+  </div>
+
+  <div class="footer">
+    <span>右键菜单 / Alt+Shift+S 随时可用</span>
+    <button id="openBtn" class="link-btn" style="display:none;">打开 Plainote</button>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

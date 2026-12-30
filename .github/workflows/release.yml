@@ -114,6 +114,18 @@ jobs:
           print(json.dumps(manifest, ensure_ascii=False, indent=2))
           EOF
 
+      - name: Package Chrome clipper extension
+        run: |
+          mkdir -p dist
+          python3 - <<'EOF'
+          import os, zipfile
+          with zipfile.ZipFile("dist/Plainote-chrome-clipper.zip", "w", zipfile.ZIP_DEFLATED) as zf:
+              for root, _, files in os.walk("chrome-extension"):
+                  for fn in sorted(files):
+                      full = os.path.join(root, fn)
+                      zf.write(full, full)
+          EOF
+
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
@@ -122,6 +134,7 @@ jobs:
           gh release create "$RELEASE_TAG" \
             "dist/Plainote-windows-amd64.exe" \
             "dist/$APK_FILE" \
+            "dist/Plainote-chrome-clipper.zip" \
             "dist/latest.json" \
             "scripts/decrypt_e2ee.py" \
             --title "Plainote $RELEASE_TAG" \

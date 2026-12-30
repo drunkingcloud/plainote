@@ -4,6 +4,19 @@
 
 ---
 
+## v0.8.0（2026-12-30）— `tag: v0.8.0` / Android `versionCode=8`
+
+### 新增：Chrome 网页划词剪藏扩展（零配置直连本地）
+- **Windows 固定端口优先（`cmd/plainote-win`）**：启动时优先绑定 `127.0.0.1:19527`（冲突自动顺延 `19528–19531`，最后回退随机端口；支持 `-port` 指定），让浏览器扩展免注册表、零配置发现本地 Plainote。
+- **剪藏接口与本地安全边界（`core/clipper.go`）**：
+  - 新增 `POST /api/clip`（256KB 上限、强制校验 `X-Plainote-Client` 头、严格目标库模式防止失效/只读库静默串库、写入后自动触发 SSE 刷新与 WebDAV 防抖同步）。
+  - 新增本地 `Host`（防 DNS Rebinding）与 `Origin`（仅放行本机与 `chrome-extension://` / `edge-extension://`，拦截普通网页跨站写请求）防护中间件。
+  - Markdown v2 剪藏清洗：保持普通正文以兼容全文搜索、自动闭合残缺代码块围栏（```` ``` ```` / `~~~`）、剥离伪锚点与 `#trash(...)` 标记、转义标题与 URL。
+- **Chrome / Edge 划词剪藏扩展（`chrome-extension/`，Manifest V3 零构建依赖）**：支持划词快捷按钮开关（Shadow DOM 样式隔离、排除输入框与本地页）、右键菜单与 `Alt+Shift+S` 快捷键、目标笔记库选择、默认标签与来源链接开关；本地未启动时直接提示先启动 Plainote。
+- **发版打包（`.github/workflows/release.yml`）**：发版流水线自动打包 `Plainote-chrome-clipper.zip` 一并附在 GitHub Release。
+
+---
+
 ## v0.7.1（2026-12-30）— `tag: v0.7.1` / Android `versionCode=7`
 
 ### 修复与体验大升级

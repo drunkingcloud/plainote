@@ -66,10 +66,24 @@ func checkExistingInstance(instanceFile string) (string, bool) {
 	return u, resp.StatusCode == 200
 }
 
+func listenLocal(preferredPort int) (net.Listener, error) {
+	if preferredPort > 0 {
+		return net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", preferredPort))
+	}
+	for p := core.DefaultClipPortStart; p <= core.DefaultClipPortEnd; p++ {
+		ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", p))
+		if err == nil {
+			return ln, nil
+		}
+	}
+	return net.Listen("tcp", "127.0.0.1:0")
+}
+
 func main() {
 	core.CleanupOldBinary()
 	vaultFlag := flag.String("vault", "", "可选：直接打开指定笔记库文件夹路径")
 	dataDirFlag := flag.String("data-dir", "", "可选：全局配置目录（默认 %APPDATA%/Plainote）")
+	portFlag := flag.Int("port", 0, "可选：指定本机监听端口（默认优先 19527-19531，冲突时自动顺延）")
 	noOpen := flag.Bool("no-open", false, "不自动打开浏览器")
 	flag.Parse()
 
@@ -124,7 +138,7 @@ func main() {
 	})
 	defer srv.Close()
 
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := listenLocal(*portFlag)
 	if err != nil {
 		fmt.Println("启动本地服务失败：", err)
 		os.Exit(1)
