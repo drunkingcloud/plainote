@@ -27,7 +27,7 @@ Plainote 使用 **Go 零依赖共享核心**，将每天的笔记直接保存为
 ```
 
 - **只读模式**：若只需 AI 检索而不允许写入，将 `args` 改为 `["-mcp", "-read-only"]` 或 `["mcp", "readonly"]`。
-- **无短横线子命令别名（CLI 友好）**：同时支持 `["mcp"]` 与 `["mcp", "readonly"]`（`main` 分支已支持，下个版本生效），可避免部分 CLI 客户端在使用 `add ... -- <exe> -mcp` 时误吞 `-` 开头参数；当前 `v0.9.1` 建议直接编辑 JSON 配置（无 UTF-8 BOM）或使用 `add-json`。
+- **无短横线子命令别名（CLI 友好）**：`v0.9.2+` 同时支持 `["mcp"]` 与 `["mcp", "readonly"]`，可避免部分 CLI 客户端在使用 `add ... -- <exe> -mcp` 时误吞 `-` 开头参数；若使用 `-mcp` 建议直接编辑 JSON 配置（无 UTF-8 BOM）或使用 `add-json`。
 - **连通验证**：可先运行 `Plainote-windows-amd64.exe -h` 核对参数；向 `-mcp` 进程 `stdin` 发送 JSON-RPC `initialize` → `notifications/initialized` → `tools/list`，预期返回 `serverInfo.name = "Plainote"` 与 12 个安全白名单工具（`-read-only` 模式下为 4 个只读工具）。
 
 ## 核心文档

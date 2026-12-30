@@ -4,7 +4,7 @@
 
 ---
 
-## Unreleased（开发中）
+## v0.9.2（2026-12-30）— `tag: v0.9.2` / Android `versionCode=11`
 
 ### 改进：MCP Server 支持无短横线子命令别名
 - **兼容 `mcp` / `mcp readonly` 子命令（`cmd/plainote-win/main.go`）**：除原有 `-mcp` / `-read-only` 外，新增无短横线子命令别名 `Plainote-windows-amd64.exe mcp` 与 `Plainote-windows-amd64.exe mcp readonly`（亦兼容 `read-only`），避免部分 CLI 客户端（如 `cmdc mcp add ... -- <exe> -mcp`）吞掉 `-` 开头参数；新增 `cmd/plainote-win/main_test.go` 单测覆盖。
