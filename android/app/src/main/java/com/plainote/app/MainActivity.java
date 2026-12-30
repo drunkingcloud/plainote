@@ -412,6 +412,73 @@ public class MainActivity extends Activity {
                 }
             });
         }
+
+        @JavascriptInterface
+        public void installUpdate(String apkUrl, String expectedSha256, String version) {
+            new Thread(() -> {
+                try {
+                    reportUpdateProgress("正在下载 Plainote v" + version + " APK…", false);
+                    File outApk = new File(getCacheDir(), "update.apk");
+                    File tmpApk = new File(getCacheDir(), "update.apk.tmp");
+                    HttpURLConnection conn = (HttpURLConnection) new URL(apkUrl).openConnection();
+                    conn.setInstanceFollowRedirects(true);
+                    conn.setConnectTimeout(15000);
+                    conn.setReadTimeout(60000);
+                    int code = conn.getResponseCode();
+                    if (code < 200 || code >= 300) {
+                        reportUpdateProgress("下载 APK 失败：HTTP " + code, true);
+                        return;
+                    }
+                    java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+                    try (InputStream in = conn.getInputStream();
+                         java.io.FileOutputStream fos = new java.io.FileOutputStream(tmpApk)) {
+                        byte[] buf = new byte[16384];
+                        int n;
+                        while ((n = in.read(buf)) > 0) {
+                            fos.write(buf, 0, n);
+                            md.update(buf, 0, n);
+                        }
+                    }
+                    if (expectedSha256 != null && !expectedSha256.trim().isEmpty()) {
+                        StringBuilder hex = new StringBuilder();
+                        for (byte b : md.digest()) hex.append(String.format("%02x", b));
+                        if (!hex.toString().equalsIgnoreCase(expectedSha256.trim())) {
+                            tmpApk.delete();
+                            reportUpdateProgress("APK SHA256 校验失败，已取消安装", true);
+                            return;
+                        }
+                    }
+                    if (outApk.exists()) outApk.delete();
+                    tmpApk.renameTo(outApk);
+
+                    mainHandler.post(() -> {
+                        if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+                            reportUpdateProgress("请先在系统设置中允许 Plainote「安装未知应用」，返回后再点一次一键升级。", false);
+                            Intent perm = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()));
+                            startActivity(perm);
+                            return;
+                        }
+                        Uri contentUri = Uri.parse("content://" + ApkFileProvider.AUTHORITY + "/update.apk");
+                        Intent install = new Intent(Intent.ACTION_VIEW);
+                        install.setDataAndType(contentUri, "application/vnd.android.package-archive");
+                        install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(install);
+                        reportUpdateProgress("✅ 已下载并校验完成，请在系统弹窗中点击「更新」完成覆盖安装。", false);
+                    });
+                } catch (Exception e) {
+                    reportUpdateProgress("下载更新失败：" + e.getMessage(), true);
+                }
+            }).start();
+        }
+    }
+
+    private void reportUpdateProgress(String msg, boolean isError) {
+        String jsMsg = JSONObject.quote(msg);
+        mainHandler.post(() -> {
+            if (webView != null) {
+                webView.evaluateJavascript("window.plainoteUpdateProgress && window.plainoteUpdateProgress(" + jsMsg + "," + isError + ")", null);
+            }
+        });
     }
 
     private String resolveTreeUriToPath(Uri treeUri) {

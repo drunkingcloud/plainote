@@ -3,15 +3,16 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 SDK="${ANDROID_HOME:-/opt/android-sdk}"
-BUILD_TOOLS="$SDK/build-tools/35.0.0"
-ANDROID_JAR="$SDK/platforms/android-35/android.jar"
+BUILD_TOOLS="${ANDROID_BUILD_TOOLS:-$SDK/build-tools/35.0.0}"
+ANDROID_JAR="${ANDROID_PLATFORM_JAR:-$SDK/platforms/android-35/android.jar}"
 
 APP_DIR="$ROOT_DIR/android/app/src/main"
 OUT_DIR="$ROOT_DIR/android/build"
 DIST_DIR="$ROOT_DIR/dist"
-KEYSTORE="$DIST_DIR/plainote-release.jks"
-KEY_ALIAS="plainote"
-KEY_PASS="plainote2026release"
+KEYSTORE="${KEYSTORE_PATH:-$DIST_DIR/plainote-release.jks}"
+KEY_ALIAS="${KEY_ALIAS:-plainote}"
+KEY_PASS="${KEY_PASS:-plainote2026release}"
+APK_NAME="${APK_NAME:-Plainote-android-v0.7.0.apk}"
 
 rm -rf "$OUT_DIR"
 mkdir -p "$OUT_DIR/res_compiled" "$OUT_DIR/gen" "$OUT_DIR/classes" "$OUT_DIR/dex" "$OUT_DIR/apk_stage/lib" "$DIST_DIR"
@@ -40,6 +41,7 @@ javac --release 11 \
   -classpath "$ANDROID_JAR" \
   -d "$OUT_DIR/classes" \
   "$OUT_DIR/gen/com/plainote/app/R.java" \
+  "$APP_DIR/java/com/plainote/app/ApkFileProvider.java" \
   "$APP_DIR/java/com/plainote/app/MainActivity.java"
 
 "$BUILD_TOOLS/d8" \
@@ -58,8 +60,8 @@ cp -r "$APP_DIR/jniLibs/." "$OUT_DIR/apk_stage/lib/"
   --ks-key-alias "$KEY_ALIAS" \
   --ks-pass "pass:$KEY_PASS" \
   --key-pass "pass:$KEY_PASS" \
-  --out "$DIST_DIR/Plainote-android-v0.6.0.apk" \
+  --out "$DIST_DIR/$APK_NAME" \
   "$OUT_DIR/aligned.apk"
 
-"$BUILD_TOOLS/apksigner" verify --print-certs "$DIST_DIR/Plainote-android-v0.6.0.apk"
-ls -lh "$DIST_DIR/Plainote-android-v0.6.0.apk" "$KEYSTORE"
+"$BUILD_TOOLS/apksigner" verify --print-certs "$DIST_DIR/$APK_NAME"
+ls -lh "$DIST_DIR/$APK_NAME" "$KEYSTORE"

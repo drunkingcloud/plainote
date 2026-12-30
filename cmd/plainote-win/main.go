@@ -67,6 +67,7 @@ func checkExistingInstance(instanceFile string) (string, bool) {
 }
 
 func main() {
+	core.CleanupOldBinary()
 	vaultFlag := flag.String("vault", "", "可选：直接打开指定笔记库文件夹路径")
 	dataDirFlag := flag.String("data-dir", "", "可选：全局配置目录（默认 %APPDATA%/Plainote）")
 	noOpen := flag.Bool("no-open", false, "不自动打开浏览器")

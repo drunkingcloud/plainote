@@ -1,0 +1,128 @@
+name: Release Plainote
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Run Go test suite
+        run: go test -v ./...
+
+      - name: Generate Windows icon (.ico + .syso)
+        run: |
+          python3 -m pip install --quiet pillow
+          python3 scripts/gen_win_icon.py
+
+      - name: Build Windows single-file exe
+        run: |
+          mkdir -p dist
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" \
+            -o dist/Plainote-windows-amd64.exe ./cmd/plainote-win
+
+      - name: Build Android Go core binaries
+        run: |
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a android/app/src/main/jniLibs/armeabi-v7a android/app/src/main/jniLibs/x86_64
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" \
+            -o android/app/src/main/jniLibs/arm64-v8a/libplainotecore.so ./cmd/plainote-android-bin
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -trimpath -ldflags="-s -w" \
+            -o android/app/src/main/jniLibs/armeabi-v7a/libplainotecore.so ./cmd/plainote-android-bin
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" \
+            -o android/app/src/main/jniLibs/x86_64/libplainotecore.so ./cmd/plainote-android-bin
+
+      - name: Build and sign Android APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          if [[ "$GITHUB_REF_TYPE" != "tag" ]]; then
+            TAG="dev"
+          fi
+          echo "RELEASE_TAG=v${TAG}" >> "$GITHUB_ENV"
+          echo "APK_FILE=Plainote-android-v${TAG}.apk" >> "$GITHUB_ENV"
+
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          BT=$(ls -d "$SDK"/build-tools/35.* "$SDK"/build-tools/34.* 2>/dev/null | sort -V | tail -n 1)
+          PLAT=$(ls "$SDK"/platforms/android-35/android.jar "$SDK"/platforms/android-34/android.jar 2>/dev/null | head -n 1)
+
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > dist/plainote-release.jks
+          fi
+
+          ANDROID_BUILD_TOOLS="$BT" \
+          ANDROID_PLATFORM_JAR="$PLAT" \
+          APK_NAME="Plainote-android-v${TAG}.apk" \
+          bash android/build_apk.sh
+
+      - name: Generate latest.json update manifest
+        run: |
+          python3 - <<'EOF'
+          import hashlib, json, os, re, datetime
+
+          tag = os.environ["RELEASE_TAG"]
+          ver = tag.lstrip("v")
+          repo = os.environ["GITHUB_REPOSITORY"]
+          apk_file = os.environ["APK_FILE"]
+
+          with open("android/app/src/main/AndroidManifest.xml", "r", encoding="utf-8") as f:
+              m = re.search(r'android:versionCode="(\d+)"', f.read())
+              vcode = int(m.group(1)) if m else 1
+
+          def file_info(path, name):
+              with open(path, "rb") as fp:
+                  data = fp.read()
+              return {
+                  "url": f"https://github.com/{repo}/releases/download/{tag}/{name}",
+                  "sha256": hashlib.sha256(data).hexdigest(),
+                  "size": len(data),
+              }
+
+          manifest = {
+              "version": ver,
+              "tag": tag,
+              "versionCode": vcode,
+              "notes": f"Plainote {tag} 自动构建发布（支持应用内一键原地升级）",
+              "publishedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "windows": file_info("dist/Plainote-windows-amd64.exe", "Plainote-windows-amd64.exe"),
+              "android": file_info(f"dist/{apk_file}", apk_file),
+          }
+          with open("dist/latest.json", "w", encoding="utf-8") as f:
+              json.dump(manifest, f, ensure_ascii=False, indent=2)
+          print(json.dumps(manifest, ensure_ascii=False, indent=2))
+          EOF
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$RELEASE_TAG" \
+            "dist/Plainote-windows-amd64.exe" \
+            "dist/$APK_FILE" \
+            "dist/latest.json" \
+            "scripts/decrypt_e2ee.py" \
+            --title "Plainote $RELEASE_TAG" \
+            --generate-notes

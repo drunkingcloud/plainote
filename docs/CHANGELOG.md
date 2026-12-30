@@ -4,6 +4,16 @@
 
 ---
 
+## v0.7.0（2026-12-30）— `tag: v0.7.0` / Android `versionCode=6`
+
+### 新增：应用内一键升级 + GitHub Actions 自动发版
+- **GitHub Releases 自动发布流水线（`.github/workflows/release.yml`）**：推送 `v*` 标签自动跑测试、编译 Windows `.exe`（带图标）与 Android 签名 `.apk`、生成含 SHA256 校验码的 `latest.json` 并发布 Release。
+- **Windows 原地热替换自更新（`core/updater.go`）**：应用内检查更新、下载并校验 SHA256、重命名旧 exe 为 `.old`、就地替换并自动重启新版（下次启动自动清理 `.old`），不丢任何笔记与配置。
+- **Android 应用内覆盖安装（`ApkFileProvider.java` + `MainActivity.installUpdate`）**：应用内下载新版 APK、校验 SHA256 并通过 `ContentProvider` 调起系统安装器直接覆盖更新。
+- **侧边栏版本与静默检查**：启动时静默检查新版，有新版时高亮提示。
+
+---
+
 ## v0.6.0（2026-12-29）— `tag: v0.6.0` / Android `versionCode=5`
 
 ### 新增：端到端加密（E2EE，Joplin 风格管理）

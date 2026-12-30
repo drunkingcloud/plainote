@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -324,6 +325,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/e2ee/unlock", s.e2eeUnlock)
 	mux.HandleFunc("/api/e2ee/change-password", s.e2eeChangePassword)
 	mux.HandleFunc("/api/e2ee/disable", s.e2eeDisable)
+	mux.HandleFunc("/api/update/check", s.updateCheck)
+	mux.HandleFunc("/api/update/apply", s.updateApply)
 	mux.HandleFunc("/api/export", s.exportZip)
 	mux.HandleFunc("/api/import", s.importZip)
 	mux.HandleFunc("/api/simulate", s.simulate)
@@ -548,8 +551,10 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 		"vaultFallback": fallback,
 		"vaults":        vaultList,
 		"syncStatus":    s.getSyncStatus(key),
-		"today":         time.Now().Format("2006-01-02"),
-		"platform":      s.Opts.Platform,
+		"today":          time.Now().Format("2006-01-02"),
+		"appVersion":     AppVersion,
+		"appVersionCode": AppVersionCode,
+		"platform":       s.Opts.Platform,
 		"canPickDir":    s.Opts.DirPicker != nil,
 		"defaultDir":    s.Opts.DefaultDir,
 		"rev":           v.Rev(),
@@ -1017,4 +1022,34 @@ func (s *Server) raw(w http.ResponseWriter, r *http.Request) {
 	v, _, _ := s.resolveVault(r)
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	_, _ = w.Write([]byte(v.RawDay(date)))
+}
+
+func (s *Server) updateCheck(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	res, err := CheckUpdate(ctx, DefaultUpdateURL)
+	if err != nil {
+		jsonOut(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
+	jsonOut(w, 200, res)
+}
+
+func (s *Server) updateApply(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		URL    string `json:"url"`
+		SHA256 string `json:"sha256"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
+	defer cancel()
+	if err := ApplyWindowsSelfUpdate(ctx, body.URL, body.SHA256); err != nil {
+		jsonOut(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
+	jsonOut(w, 200, map[string]any{"ok": true, "message": "新版已就绪，正在自动重启 Plainote…"})
+	go func() {
+		time.Sleep(450 * time.Millisecond)
+		os.Exit(0)
+	}()
 }

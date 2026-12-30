@@ -230,6 +230,9 @@ h4{margin:4px 10px 4px;font-size:12px;color:var(--muted);font-weight:600;letter-
     <h4>日期</h4>
     <div id="months"></div>
   </div>
+  <div style="margin-top:auto;padding-top:10px;border-top:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:6px">
+    <button id="verBtn" style="font-size:12px;color:var(--muted);padding:4px 6px;border-radius:8px;text-align:left;width:100%" title="检查新版本">Plainote <span id="verText">v0.7.0</span> · 检查更新</button>
+  </div>
 </aside>
 
 <section id="main">
@@ -378,6 +381,17 @@ h4{margin:4px 10px 4px;font-size:12px;color:var(--muted);font-weight:600;letter-
       </div>
       <div id="labOut"><p>点击上方按钮导出/导入备份，或查看当前库的真实 Markdown 文件内容。</p></div>
     </div>
+  </div>
+</div>
+
+<!-- Update Modal -->
+<div class="modal" id="updateModal">
+  <div class="modalCard">
+    <div class="modalHead">
+      <h2>检查更新</h2>
+      <button class="pill" id="updateClose">关闭</button>
+    </div>
+    <div id="updateBody"><div class="syncBox">正在连接 GitHub Releases 检查最新版本…</div></div>
   </div>
 </div>
 
@@ -1196,7 +1210,76 @@ function connectSSE(){
   }catch(_){}
 }
 
-load().then(()=>{ connectSSE(); if(window.innerWidth>820) input.focus(); });
+/* In-App Update Check & 1-Click Apply */
+let latestUpdateInfo=null;
+$('#verBtn').onclick=()=>{ closeDrawer(); openUpdateModal(); };
+$('#updateClose').onclick=()=>$('#updateModal').classList.remove('open');
+$('#updateModal').addEventListener('click',e=>{ if(e.target.id==='updateModal') $('#updateModal').classList.remove('open'); });
+
+async function openUpdateModal(){
+  $('#updateModal').classList.add('open');
+  $('#updateBody').innerHTML='<div class="syncBox">正在检查 GitHub Releases 最新版本…</div>';
+  const r=await (await fetch('/api/update/check')).json();
+  if(r.error){
+    $('#updateBody').innerHTML='<div class="syncBox warn">'+esc(r.error)+'<div class="btnRow"><button class="pill" onclick="openUpdateModal()">重试</button></div></div>';
+    return;
+  }
+  latestUpdateInfo=r;
+  renderUpdateModal(r);
+}
+function renderUpdateModal(r){
+  const plat=(stateData && stateData.platform)||'';
+  if(!r.hasUpdate || !r.latest){
+    $('#updateBody').innerHTML='<div class="syncBox">✅ 当前已是最新版本（<code>v'+esc(r.currentVersion)+'</code>）'
+      +'<div class="btnRow" style="margin-top:4px"><a class="pill" href="'+esc(r.releasesUrl)+'" target="_blank" rel="noreferrer">查看 GitHub Releases</a></div></div>';
+    return;
+  }
+  const lat=r.latest;
+  let actionBtn='';
+  if(plat==='windows' && lat.windows && lat.windows.url){
+    actionBtn='<button class="pill primary" id="applyWinUpdBtn" onclick="applyWinUpdate()">⚡ 一键下载并原地升级（Windows）</button>';
+  }else if(plat==='android' && lat.android && lat.android.url && window.PlainoteNative && window.PlainoteNative.installUpdate){
+    actionBtn='<button class="pill primary" id="applyAndUpdBtn" onclick="applyAndUpdate()">⚡ 一键下载并覆盖安装（Android）</button>';
+  }
+  $('#updateBody').innerHTML='<div class="syncBox">'
+    +'<div>🎉 发现新版本 <b>v'+esc(lat.version)+'</b>（当前 <code>v'+esc(r.currentVersion)+'</code>）</div>'
+    +(lat.notes?'<div style="white-space:pre-wrap;font-size:13px;color:var(--muted)">'+esc(lat.notes)+'</div>':'')
+    +'<div style="font-size:12px;color:var(--muted)">升级将校验 SHA256，保留全部笔记、多库列表、WebDAV 与加密密码。</div>'
+    +'<div class="btnRow">'+actionBtn+'<a class="pill" href="'+esc(r.releasesUrl)+'" target="_blank" rel="noreferrer">打开 Release 页面</a></div>'
+    +'</div>';
+}
+async function applyWinUpdate(){
+  const asset=latestUpdateInfo && latestUpdateInfo.latest && latestUpdateInfo.latest.windows;
+  if(!asset) return;
+  const btn=$('#applyWinUpdBtn'); if(btn){ btn.disabled=true; btn.textContent='正在下载并校验 SHA256…'; }
+  const r=await (await fetch('/api/update/apply',{method:'POST',body:JSON.stringify({url:asset.url,sha256:asset.sha256})})).json();
+  if(r.error){ toast(r.error); if(btn){ btn.disabled=false; btn.textContent='重试一键升级'; } return; }
+  $('#updateBody').innerHTML='<div class="syncBox">✅ '+esc(r.message)+' 新版窗口将在 2 秒内自动打开，你可以关闭当前旧标签页。</div>';
+}
+function applyAndUpdate(){
+  const asset=latestUpdateInfo && latestUpdateInfo.latest && latestUpdateInfo.latest.android;
+  if(!asset || !window.PlainoteNative || !window.PlainoteNative.installUpdate) return;
+  const btn=$('#applyAndUpdBtn'); if(btn){ btn.disabled=true; btn.textContent='正在后台下载 APK…'; }
+  window.PlainoteNative.installUpdate(asset.url, asset.sha256||'', latestUpdateInfo.latest.version||'');
+}
+window.plainoteUpdateProgress=function(msg, isError){
+  if(isError) toast(msg);
+  const el=$('#updateBody');
+  if(el && $('#updateModal').classList.contains('open')){
+    el.innerHTML='<div class="syncBox'+(isError?' warn':'')+'">'+esc(msg)+'</div>';
+  }
+};
+
+function silentCheckUpdate(){
+  fetch('/api/update/check').then(r=>r.json()).then(r=>{
+    if(r && r.currentVersion) $('#verText').textContent='v'+r.currentVersion;
+    if(r && r.hasUpdate && r.latest){
+      $('#verBtn').innerHTML='Plainote v'+esc(r.currentVersion)+' · <b style="color:var(--accent)">有新版 v'+esc(r.latest.version)+'</b>';
+    }
+  }).catch(()=>{});
+}
+
+load().then(()=>{ connectSSE(); silentCheckUpdate(); if(window.innerWidth>820) input.focus(); });
 </script>
 </body>
 </html>
