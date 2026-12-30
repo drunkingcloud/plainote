@@ -4,6 +4,16 @@
 
 ---
 
+## v0.9.1（2026-12-30）— `tag: v0.9.1` / Android `versionCode=10`
+
+### 修复：Windows 原地自更新后自动重启失效
+- **消除单实例防多开竞态（`core/updater.go`、`cmd/plainote-win/main.go`）**：旧进程替换 `.exe` 后以独立新控制台（`CREATE_NEW_CONSOLE`）拉起新版并透传 `-replace-pid=<oldPID>`（保留用户原有启动参数），同时校验启动错误并在失败时自动回滚旧文件。
+- **新版平滑接管端口与清理 `.old`**：新版收到 `-replace-pid` 后跳过单实例拦截，先通过 `WaitForProcessExit` 等待旧进程彻底退出释放 `19527` 端口与文件锁，再带重试清理 `.old` 并正常绑定端口、写入 `instance.url` 打开浏览器。
+- **退出前清理旧 `instance.url`（`core/server.go`）**：`updateApply` 在 `os.Exit(0)` 前主动删除旧 `instance.url`，避免残留失效地址。
+- 新增 `core/updater_test.go` 回归测试。
+
+---
+
 ## v0.9.0（2026-12-30）— `tag: v0.9.0` / Android `versionCode=9`
 
 ### 新增：内置零依赖 MCP Server（`-mcp`，AI 安全接入）

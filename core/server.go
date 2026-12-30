@@ -1131,7 +1131,8 @@ func (s *Server) updateApply(w http.ResponseWriter, r *http.Request) {
 	}
 	jsonOut(w, 200, map[string]any{"ok": true, "message": "新版已就绪，正在自动重启 Plainote…"})
 	go func() {
-		time.Sleep(450 * time.Millisecond)
+		time.Sleep(350 * time.Millisecond)
+		_ = os.Remove(filepath.Join(s.Mgr.DataDir, "instance.url"))
 		os.Exit(0)
 	}()
 }

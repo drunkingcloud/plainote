@@ -1,6 +1,6 @@
 # Plainote 问题追踪与迭代计划（ROADMAP）
 
-> 最后更新：2026-12-30（对应版本 v0.9.0）
+> 最后更新：2026-12-30（对应版本 v0.9.1）
 
 ---
 
@@ -19,6 +19,7 @@
 - [x] 修复 Android 15 状态栏重叠、上线 PIN 加密跨设备配对码、支持采纳远端 `vaultId` 与前台自动拉取
 - [x] 上线 Chrome 网页划词剪藏扩展（`chrome-extension/`）与本地固定端口发现、`/api/clip` 严格库路由与 Host/Origin 安全边界
 - [x] 上线内置零依赖 MCP Server（`Plainote.exe -mcp` / `-read-only`）：12 个安全白名单工具、双模在线/离线自动适配、严格库校验与防覆盖备份导出
+- [x] 修复 Windows 原地自更新后因单实例检测与父控制台继承导致新版未能自动启用的问题（`-replace-pid` + `CREATE_NEW_CONSOLE` + 端口平滑接管）
 
 ---
 

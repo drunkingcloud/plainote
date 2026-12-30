@@ -16,8 +16,8 @@ import (
 )
 
 const (
-	AppVersion       = "0.9.0"
-	AppVersionCode   = 9
+	AppVersion       = "0.9.1"
+	AppVersionCode   = 10
 	DefaultUpdateURL = "https://github.com/drunkingcloud/plainote/releases/latest/download/latest.json"
 	ReleasesPageURL  = "https://github.com/drunkingcloud/plainote/releases/latest"
 )
@@ -94,13 +94,46 @@ func CheckUpdate(ctx context.Context, manifestURL string) (*UpdateCheckResult, e
 
 // CleanupOldBinary removes leftover .old binary from a previous Windows self-update.
 func CleanupOldBinary() {
-	if exe, err := os.Executable(); err == nil && exe != "" {
-		_ = os.Remove(exe + ".old")
+	exe, err := os.Executable()
+	if err != nil || exe == "" {
+		return
+	}
+	oldPath := exe + ".old"
+	if _, err := os.Stat(oldPath); os.IsNotExist(err) {
+		return
+	}
+	for i := 0; i < 6; i++ {
+		if err := os.Remove(oldPath); err == nil || os.IsNotExist(err) {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
 }
 
+// buildSelfUpdateRestartArgs preserves user CLI flags (e.g. -data-dir, -port, -vault)
+// while replacing any stale -replace-pid flag with the current process PID.
+func buildSelfUpdateRestartArgs(pid int, origArgs []string) []string {
+	out := make([]string, 0, len(origArgs)+1)
+	for i := 0; i < len(origArgs); i++ {
+		a := origArgs[i]
+		if a == "-replace-pid" || a == "--replace-pid" {
+			i++ // skip value token
+			continue
+		}
+		if strings.HasPrefix(a, "-replace-pid=") || strings.HasPrefix(a, "--replace-pid=") {
+			continue
+		}
+		out = append(out, a)
+	}
+	if pid > 0 {
+		out = append(out, fmt.Sprintf("-replace-pid=%d", pid))
+	}
+	return out
+}
+
 // ApplyWindowsSelfUpdate downloads the new exe, verifies SHA256, swaps it in-place via rename,
-// and launches the updated binary before the caller exits.
+// and launches the updated binary in a detached console with -replace-pid so it waits for
+// the old process to exit cleanly before binding the port.
 func ApplyWindowsSelfUpdate(ctx context.Context, downloadURL, expectedSHA256 string) error {
 	if runtime.GOOS != "windows" {
 		return fmt.Errorf("原地 exe 热替换仅支持 Windows 端")
@@ -162,8 +195,14 @@ func ApplyWindowsSelfUpdate(ctx context.Context, downloadURL, expectedSHA256 str
 		return fmt.Errorf("替换为新程序失败：%v", err)
 	}
 
-	// Launch updated binary (it will open the browser on its new port)
-	cmd := exec.Command(exePath)
-	_ = cmd.Start()
+	// Launch updated binary in a detached console with -replace-pid so it skips
+	// the single-instance check, waits for this process to exit, cleans .old, and reclaims port 19527.
+	cmd := exec.Command(exePath, buildSelfUpdateRestartArgs(os.Getpid(), os.Args[1:])...)
+	configureDetachedUpdateCmd(cmd)
+	if err := cmd.Start(); err != nil {
+		_ = os.Remove(exePath)
+		_ = os.Rename(oldPath, exePath)
+		return fmt.Errorf("启动新版程序失败：%v", err)
+	}
 	return nil
 }

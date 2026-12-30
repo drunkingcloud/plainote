@@ -87,6 +87,7 @@ func main() {
 	noOpen := flag.Bool("no-open", false, "不自动打开浏览器")
 	mcpFlag := flag.Bool("mcp", false, "以内置 MCP Server（JSON-RPC 2.0 stdio）模式运行，仅暴露安全白名单操作")
 	readOnlyFlag := flag.Bool("read-only", false, "配合 -mcp 使用：仅暴露只读检索工具，拒绝所有写操作")
+	replacePIDFlag := flag.Int("replace-pid", 0, "内部参数：原地更新重启时等待旧进程退出")
 	flag.Parse()
 
 	dataDir := *dataDirFlag
@@ -132,9 +133,13 @@ func main() {
 		return
 	}
 
+	if *replacePIDFlag > 0 {
+		core.WaitForProcessExit(*replacePIDFlag, 5*time.Second)
+	}
+
 	core.CleanupOldBinary()
 
-	if *vaultFlag == "" {
+	if *vaultFlag == "" && *replacePIDFlag <= 0 {
 		if existingURL, ok := checkExistingInstance(instanceFile); ok {
 			fmt.Println("检测到 Plainote 已在运行，直接打开界面：", existingURL)
 			if !*noOpen {
