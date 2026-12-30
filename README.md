@@ -33,6 +33,7 @@ Plainote 使用 **Go 零依赖共享核心**，将每天的笔记直接保存为
 - [工程架构与构建指南（ARCHITECTURE）](docs/ARCHITECTURE.md) — 代码布局、双端运行机制、自更新/MCP 原理与打包命令
 - [版本变更记录（CHANGELOG）](docs/CHANGELOG.md) — 每次发版的改动、Git Tag 与 Android `versionCode` 追踪
 - [问题清单与迭代计划（ROADMAP）](docs/ROADMAP.md) — 已修问题、边界备忘与后续路线图
+- [踩坑记录与工程红线（PITFALLS）](docs/PITFALLS.md) — 格式、自更新、MCP、Android、WebDAV/E2EE 与发版防回归清单
 
 ## 快速验证与构建
 
