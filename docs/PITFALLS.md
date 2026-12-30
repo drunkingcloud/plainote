@@ -64,6 +64,9 @@
   - 铁律：`MainActivity` 通过 `ConnectivityManager` 传 `-dns` 给 Go 核心（内置公共 DNS 兜底）；Go 核心探测 `/apex/com.android.conscrypt/cacerts` 与 `/system/etc/security/cacerts` 设置 `SSL_CERT_DIR`。
 - **Android 10+ W^X 执行限制与 Android 15 沉浸栏重叠**
   - 铁律：三架构静态 Go 二进制必须伪装为 `jniLibs/<abi>/libplainotecore.so` 并设置 `android:extractNativeLibs="true"`；`MainActivity` 必须接入 `WindowInsets` 安全区留白。
+- **Android WebView 编辑弹窗软键盘挤压与双击事件冲突**
+  - 根因：`WindowInsets` 在软键盘弹起时会把 WebView 高度压到 ~380px，固定高度编辑框会把「保存」按钮顶出屏幕；此外 WebView 下原生 `dblclick` 不可靠且可能与触摸事件双重触发，且 `MainActivity.onBackPressed` 默认直接退后台。
+  - 铁律：移动端编辑弹窗使用弹性全高布局（`height: 100%` + `textarea { flex: 1; min-height: 0 }`）确保头尾按钮永不被键盘遮挡；双击编辑在移动端用 `touchend`（`passive: false`）自定义判定并过滤滑动/长按/交互元素，同时与 `dblclick` 做 500ms 去重；SSE / `auto-pull` 在编辑弹窗打开期间必须延迟刷新；Android 返回键通过 `window.plainoteHandleBack()` 优先关闭弹窗/抽屉。
 
 ---
 

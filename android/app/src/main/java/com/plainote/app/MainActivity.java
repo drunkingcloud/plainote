@@ -603,8 +603,17 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (webView != null && webView.canGoBack()) {
-            webView.goBack();
+        if (pageLoaded && webView != null) {
+            webView.evaluateJavascript("window.plainoteHandleBack ? window.plainoteHandleBack() : false", value -> {
+                if ("true".equals(value)) {
+                    return;
+                }
+                if (webView.canGoBack()) {
+                    webView.goBack();
+                } else {
+                    moveTaskToBack(true);
+                }
+            });
         } else {
             moveTaskToBack(true);
         }

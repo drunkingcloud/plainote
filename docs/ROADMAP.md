@@ -1,6 +1,6 @@
 # Plainote 问题追踪与迭代计划（ROADMAP）
 
-> 最后更新：2026-12-30（对应版本 v0.9.2）
+> 最后更新：2026-12-30（对应版本 v0.9.3）
 
 ---
 
@@ -20,6 +20,7 @@
 - [x] 上线 Chrome 网页划词剪藏扩展（`chrome-extension/`）与本地固定端口发现、`/api/clip` 严格库路由与 Host/Origin 安全边界
 - [x] 上线内置零依赖 MCP Server（`Plainote-windows-amd64.exe -mcp` / `mcp` / `mcp readonly`）：12 个安全白名单工具、双模在线/离线自动适配、严格库校验与防覆盖备份导出
 - [x] 修复 Windows 原地自更新后因单实例检测与父控制台继承导致新版未能自动启用的问题（`-replace-pid` + `CREATE_NEW_CONSOLE` + 端口平滑接管）
+- [x] 升级双端独立大弹窗笔记编辑器（软键盘安全布局 + 未保存防误丢）、支持 Windows/Android 双击笔记直接编辑、移除操作栏冗余 `⇄` 换边按钮并适配 Android 返回键优先关弹窗
 
 ---
 

@@ -16,8 +16,8 @@ import (
 )
 
 const (
-	AppVersion       = "0.9.2"
-	AppVersionCode   = 11
+	AppVersion       = "0.9.3"
+	AppVersionCode   = 12
 	DefaultUpdateURL = "https://github.com/drunkingcloud/plainote/releases/latest/download/latest.json"
 	ReleasesPageURL  = "https://github.com/drunkingcloud/plainote/releases/latest"
 )
