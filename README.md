@@ -1,20 +1,43 @@
 # Plainote
 
-> 纯文本、文件即真源、聊天式日记笔记软件（Windows + Android 双端自用）。
+> 纯文本、文件即真源、聊天式日记笔记软件（Windows + Android 双端自用，内置 Chrome 剪藏扩展与零依赖 MCP Server）。
 
-Plainote 使用 **Go 零依赖共享核心**，将每天的笔记直接保存为普通文件夹里的 `yyyy-MM-dd.md` Markdown 文件，支持多库隔离、多标签页并排打开、顶部一键快切、引用跳转、换边落盘以及 WebDAV 单清单增量三方同步。
+Plainote 使用 **Go 零依赖共享核心**，将每天的笔记直接保存为普通文件夹里的 `yyyy-MM-dd.md` Markdown 文件，主打轻量、长久可读与本地优先：
+
+- **纯文本与多库隔离**：Markdown v2 锚点格式、多标签页并排打开多库、顶部一键快切、回复引用跳转、换边落盘、30 天回收站与墓碑。
+- **WebDAV 增量同步 + 端到端加密（E2EE）**：单清单增量三方消息级合并、4 位 PIN 加密跨设备配对码、Joplin 风格 AES-256-GCM 端到端加密（附独立离线解密脚本 `scripts/decrypt_e2ee.py`）。
+- **应用内一键升级**：GitHub Actions 自动构建与发布，Windows 原地热替换自动重启、Android 应用内校验覆盖安装。
+- **Chrome / Edge 划词剪藏**：`chrome-extension/` 零配置直连本地 `127.0.0.1:19527`，自动清洗 Markdown 围栏与来源链接。
+- **内置零依赖 MCP Server（`-mcp`）**：12 个安全白名单工具（只读检索 + 可逆笔记操作/防覆盖备份/新建库/安全合并同步），彻底隔离高危操作，双模自动适配在线桌面端与离线直连。
+
+## AI 客户端接入（MCP Server）
+
+在 Claude Desktop / Cursor / Windsurf 等支持 MCP 的客户端中添加：
+
+```json
+{
+  "mcpServers": {
+    "plainote": {
+      "command": "C:\\Path\\To\\Plainote.exe",
+      "args": ["-mcp"]
+    }
+  }
+}
+```
+
+> 如需纯只读检索模式，将 `args` 改为 `["-mcp", "-read-only"]`。
 
 ## 核心文档
 
-- [产品与数据格式规格（SPEC）](docs/SPEC.md) — 数据格式 v2、多库规则与 WebDAV 同步协议的唯一真相源
-- [工程架构与构建指南（ARCHITECTURE）](docs/ARCHITECTURE.md) — 代码布局、双端运行机制、图标嵌入与签名打包命令
+- [产品与数据格式规格（SPEC）](docs/SPEC.md) — 数据格式 v2、多库规则、WebDAV/E2EE 同步协议、剪藏与 MCP 安全边界的唯一真相源
+- [工程架构与构建指南（ARCHITECTURE）](docs/ARCHITECTURE.md) — 代码布局、双端运行机制、自更新/MCP 原理与打包命令
 - [版本变更记录（CHANGELOG）](docs/CHANGELOG.md) — 每次发版的改动、Git Tag 与 Android `versionCode` 追踪
 - [问题清单与迭代计划（ROADMAP）](docs/ROADMAP.md) — 已修问题、边界备忘与后续路线图
 
 ## 快速验证与构建
 
 ```bash
-# 运行全部核心与 WebDAV 集成测试
+# 运行全部核心、同步、E2EE、剪藏、MCP 与自更新测试
 go test -v ./...
 
 # 生成 Windows 图标资源（.ico + .syso）
