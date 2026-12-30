@@ -121,7 +121,7 @@
 
 ## 9. 内置零依赖 MCP Server（AI 安全接入）
 
-- **启动方式**：复用单文件二进制，支持 `Plainote.exe -mcp`（读写安全白名单）与 `Plainote.exe -mcp -read-only`（纯只读）；基于纯 Go 零依赖 JSON-RPC 2.0 over stdio，`stdout` 仅输出协议报文，日志走 `stderr`。
+- **启动方式**：复用单文件二进制，支持 `-mcp` / `mcp`（读写安全白名单）与 `-mcp -read-only` / `mcp readonly`（纯只读）；基于纯 Go 零依赖 JSON-RPC 2.0 over stdio，`stdout` 仅输出协议报文，日志走 `stderr`。
 - **双模自动适配**：自动探测 `instance.url`——桌面版在线时通过 `X-Plainote-Strict-Vault: 1` 转发至本地 HTTP 实例（实时 SSE + 自动 WebDAV 防抖同步 + 单写者无冲突）；桌面版离线时自动降级直连 `core.VaultManager`。
 - **12 个白名单工具（彻底隔离高危操作）**：
   - 只读（4）：`list_vaults`、`list_tags`、`search_notes`、`get_day_raw`。

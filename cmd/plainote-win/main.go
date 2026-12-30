@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -80,17 +81,66 @@ func listenLocal(preferredPort int) (net.Listener, error) {
 	return net.Listen("tcp", "127.0.0.1:0")
 }
 
-func main() {
-	vaultFlag := flag.String("vault", "", "可选：直接打开指定笔记库文件夹路径")
-	dataDirFlag := flag.String("data-dir", "", "可选：全局配置目录（默认 %APPDATA%/Plainote）")
-	portFlag := flag.Int("port", 0, "可选：指定本机监听端口（默认优先 19527-19531，冲突时自动顺延）")
-	noOpen := flag.Bool("no-open", false, "不自动打开浏览器")
-	mcpFlag := flag.Bool("mcp", false, "以内置 MCP Server（JSON-RPC 2.0 stdio）模式运行，仅暴露安全白名单操作")
-	readOnlyFlag := flag.Bool("read-only", false, "配合 -mcp 使用：仅暴露只读检索工具，拒绝所有写操作")
-	replacePIDFlag := flag.Int("replace-pid", 0, "内部参数：原地更新重启时等待旧进程退出")
-	flag.Parse()
+type cliConfig struct {
+	vault      string
+	dataDir    string
+	port       int
+	noOpen     bool
+	mcp        bool
+	readOnly   bool
+	replacePID int
+}
 
-	dataDir := *dataDirFlag
+// parseCLIArgs parses both standard flags (-mcp, -read-only, ...) and hyphen-free
+// subcommand aliases ("mcp", "mcp readonly", "mcp read-only") so CLI MCP installers
+// that swallow leading '-' arguments work out of the box.
+func parseCLIArgs(args []string, errOut io.Writer) (cliConfig, error) {
+	var cfg cliConfig
+	fs := flag.NewFlagSet("plainote", flag.ContinueOnError)
+	fs.SetOutput(errOut)
+	fs.StringVar(&cfg.vault, "vault", "", "可选：直接打开指定笔记库文件夹路径")
+	fs.StringVar(&cfg.dataDir, "data-dir", "", "可选：全局配置目录（默认 %APPDATA%/Plainote）")
+	fs.IntVar(&cfg.port, "port", 0, "可选：指定本机监听端口（默认优先 19527-19531，冲突时自动顺延）")
+	fs.BoolVar(&cfg.noOpen, "no-open", false, "不自动打开浏览器")
+	fs.BoolVar(&cfg.mcp, "mcp", false, "以内置 MCP Server（JSON-RPC 2.0 stdio）模式运行，支持无短横线子命令别名 mcp")
+	fs.BoolVar(&cfg.readOnly, "read-only", false, "配合 -mcp/mcp 使用：仅暴露只读检索工具（亦可用子命令 mcp readonly）")
+	fs.IntVar(&cfg.replacePID, "replace-pid", 0, "内部参数：原地更新重启时等待旧进程退出")
+
+	// Consume leading hyphen-free subcommand aliases before flag parsing so flags after "mcp" still parse.
+	rest := args
+	if len(rest) > 0 && strings.EqualFold(rest[0], "mcp") {
+		cfg.mcp = true
+		rest = rest[1:]
+		if len(rest) > 0 && (strings.EqualFold(rest[0], "readonly") || strings.EqualFold(rest[0], "read-only")) {
+			cfg.readOnly = true
+			rest = rest[1:]
+		}
+	}
+
+	if err := fs.Parse(rest); err != nil {
+		return cfg, err
+	}
+
+	for _, pos := range fs.Args() {
+		if strings.EqualFold(pos, "mcp") {
+			cfg.mcp = true
+		} else if cfg.mcp && (strings.EqualFold(pos, "readonly") || strings.EqualFold(pos, "read-only")) {
+			cfg.readOnly = true
+		}
+	}
+	return cfg, nil
+}
+
+func main() {
+	cli, err := parseCLIArgs(os.Args[1:], os.Stderr)
+	if err != nil {
+		if err == flag.ErrHelp {
+			os.Exit(0)
+		}
+		os.Exit(2)
+	}
+
+	dataDir := cli.dataDir
 	if dataDir == "" {
 		if cfg, err := os.UserConfigDir(); err == nil && cfg != "" {
 			dataDir = filepath.Join(cfg, "Plainote")
@@ -106,24 +156,24 @@ func main() {
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		defaultParent = filepath.Join(home, "Documents", "Plainote")
 	}
-	defaultVault := *vaultFlag
+	defaultVault := cli.vault
 	if defaultVault == "" {
 		defaultVault = filepath.Join(defaultParent, "我的想法")
 	}
 
 	instanceFile := filepath.Join(dataDir, "instance.url")
 
-	if *mcpFlag {
+	if cli.mcp {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		mcpSrv := core.NewMCPServer(core.MCPOptions{
 			DataDir:          dataDir,
 			DefaultVaultDir:  defaultVault,
-			ExplicitVaultDir: *vaultFlag,
+			ExplicitVaultDir: cli.vault,
 			DevicePrefix:     "win",
 			Platform:         runtime.GOOS,
 			InstanceFile:     instanceFile,
-			ReadOnly:         *readOnlyFlag,
+			ReadOnly:         cli.readOnly,
 		})
 		defer mcpSrv.Close()
 		if err := mcpSrv.Serve(ctx, os.Stdin, os.Stdout); err != nil && err != context.Canceled {
@@ -133,16 +183,16 @@ func main() {
 		return
 	}
 
-	if *replacePIDFlag > 0 {
-		core.WaitForProcessExit(*replacePIDFlag, 5*time.Second)
+	if cli.replacePID > 0 {
+		core.WaitForProcessExit(cli.replacePID, 5*time.Second)
 	}
 
 	core.CleanupOldBinary()
 
-	if *vaultFlag == "" && *replacePIDFlag <= 0 {
+	if cli.vault == "" && cli.replacePID <= 0 {
 		if existingURL, ok := checkExistingInstance(instanceFile); ok {
 			fmt.Println("检测到 Plainote 已在运行，直接打开界面：", existingURL)
-			if !*noOpen {
+			if !cli.noOpen {
 				openBrowser(existingURL)
 			}
 			return
@@ -154,8 +204,8 @@ func main() {
 		fmt.Println("初始化库失败：", err)
 		os.Exit(1)
 	}
-	if *vaultFlag != "" {
-		if _, err := mgr.OpenVault(*vaultFlag); err != nil {
+	if cli.vault != "" {
+		if _, err := mgr.OpenVault(cli.vault); err != nil {
 			fmt.Println("打开指定库失败：", err)
 			os.Exit(1)
 		}
@@ -168,7 +218,7 @@ func main() {
 	})
 	defer srv.Close()
 
-	ln, err := listenLocal(*portFlag)
+	ln, err := listenLocal(cli.port)
 	if err != nil {
 		fmt.Println("启动本地服务失败：", err)
 		os.Exit(1)
@@ -190,7 +240,7 @@ func main() {
 	fmt.Println("  当前库：", mgr.Current().Meta.Name, "->", mgr.Current().Dir)
 	fmt.Println("  全局配置：", dataDir)
 	fmt.Println("  关闭此窗口即可退出。所有笔记都是纯文本 Markdown 文件。")
-	if !*noOpen {
+	if !cli.noOpen {
 		openBrowser(url)
 	}
 	_ = http.Serve(ln, srv.Handler())
